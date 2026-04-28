@@ -1,0 +1,27 @@
+{
+    "cluster": "mainnet-beta",
+    "rpc_url": "https://api.mainnet-beta.solana.com",
+    "database_url": "sqlite:data/validator-map.sqlite?mode=rwc",
+    "cache_dir": "cache",
+    "scanner": {
+        "scan_interval_seconds": 21600,
+        "concurrency": 32,
+        "rpc_timeout_seconds": 30
+    },
+    "api": {
+        "bind": "127.0.0.1:8080"
+    },
+    "peeringdb": {
+        "base_url": "https://www.peeringdb.com/api",
+        "api_key": null,
+        "cache_ttl_seconds": 604800
+    },
+    "rdap": {
+        "bootstrap_url": "https://rdap.org",
+        "cache_ttl_seconds": 604800
+    },
+    "geoip": {
+        "city_mmdb_path": "cache/GeoLite2-City.mmdb",
+        "asn_mmdb_path": "cache/GeoLite2-ASN.mmdb"
+    }
+}

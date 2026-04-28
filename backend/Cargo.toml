@@ -1,0 +1,61 @@
+[workspace]
+resolver = "2"
+members = ["crates/*"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+
+[workspace.dependencies]
+# Async runtime
+tokio = "1.47.1"
+async-trait = "0.1.83"
+futures = "0.3.31"
+
+# Serialization
+serde = "1.0.228"
+serde_json = "1.0.145"
+serde_with = "3.11.0"
+
+# Errors
+anyhow = "1.0.100"
+thiserror = "2.0.17"
+
+# Observability
+tracing = "0.1.41"
+tracing-subscriber = "0.3.19"
+
+# HTTP client
+reqwest = { version = "0.12.9", default-features = false }
+
+# DNS / network
+hickory-resolver = "0.24.1"
+ipnet = "2.10.1"
+
+# GeoIP
+maxminddb = "0.24.0"
+
+# Compression (for iptoasn .tsv.gz)
+flate2 = "1.0.34"
+
+# CLI
+clap = "4.5.20"
+
+# Time
+chrono = "0.4.38"
+
+# Encoding
+hex = "0.4.3"
+
+# Database
+sqlx = { version = "0.8.2", default-features = false }
+
+# HTTP server
+axum = "0.7.7"
+tower = "0.5.1"
+tower-http = "0.6.1"
+
+# Internal
+validator-map-common = { path = "crates/validator-map-common" }
+validator-map-pipeline = { path = "crates/validator-map-pipeline" }
+validator-map-storage = { path = "crates/validator-map-storage" }

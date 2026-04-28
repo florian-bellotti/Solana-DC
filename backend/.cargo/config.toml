@@ -1,0 +1,4 @@
+[env]
+APP_PROFILE = "profiles/mainnet.json"
+DATABASE_URL = "sqlite:data/validator-map.sqlite?mode=rwc"
+RUST_LOG = "info,validator_map=debug,sqlx=warn"

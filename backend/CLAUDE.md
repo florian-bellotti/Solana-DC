@@ -1,259 +1,200 @@
-# CLAUDE.md
+# validator-map — backend
 
-This file provides guidance to Claude Code when working with code in this repository.
+Rust backend for `validator-map`. Two long-running concerns produced from one cargo workspace:
 
-For full coding conventions and detailed patterns, see `docs/coding-style.md`.
+- **`validator-map-scanner`** (binary) — periodic job that resolves every Solana mainnet validator's network location and persists the result to SQLite. Also runs as a one-shot CLI via `--once`, and exposes a `refresh-cache` subcommand to pull cloud IP-range snapshots.
+- **`validator-map-api`** (binary) — internal HTTP API consumed exclusively by the Next.js server in `../frontend/`. Never exposed to the public internet.
 
-## Language
+The frontend never talks to this API directly from the browser — all calls are proxied through Next.js server components / route handlers. We can therefore keep the API on `127.0.0.1` and skip auth for the MVP.
 
-All code, comments, documentation, variable names, commit messages, and PR descriptions must be in **English**.
+For Rust coding conventions (workspace structure, Cargo.toml rules, error handling, naming, testing, logging), see `docs/coding-style.md`. This file documents only what is project-specific. All `cargo` commands run from this `backend/` directory.
 
-## Build & Development Commands
+## MVP scope (Phase 1 only — no RIPE Atlas)
+
+Passive enrichment, no active probing. Pipeline stages:
+
+1. **Source** — Solana RPC `getClusterNodes` + `getVoteAccounts`, merged. Non-staked gossip participants (RPC-only, closed vote accounts) are dropped at this stage so they never burn enrichment budget.
+2. **rDNS** — PTR per IP via `hickory-resolver`.
+3. **Cloud IP ranges** — IP↔(provider, region) match against snapshots in `cache/cloud-ranges/`. Snapshots are populated by `validator-map-scanner refresh-cache` (AWS, GCP, DigitalOcean, Cloudflare). Azure/Hetzner/OVH have no clean public source — deferred.
+4. **iptoasn** — bulk IP→(ASN, country, org) lookup via the public iptoasn.com dataset (~520k IPv4 ranges, in-memory binary search). Refreshed every 14 days at scanner startup.
+5. **MaxMind GeoLite2** — fallback city + ASN for the 5–10% the iptoasn dataset doesn't pin precisely. Requires user-supplied `.mmdb` files (see *GeoLite2 setup* below).
+6. **RDAP** — registry lookup against `rdap.org`, with on-disk cache.
+7. **PeeringDB** — ASN → list of facilities, in parallel for all ASNs surfaced in the previous stages. Disk-cached.
+
+Active measurement (RIPE Atlas) is out of scope for this MVP. The pipeline leaves room for it as a future stage but no code yet.
+
+## Crate layout
+
+```
+backend/
+├── Cargo.toml                     # workspace root
+├── rustfmt.toml
+├── CLAUDE.md
+├── docs/
+│   └── coding-style.md
+├── profiles/
+│   └── mainnet.json               # RPC URL, scanner interval, cache TTLs
+├── cache/                         # gitignored runtime data
+│   ├── GeoLite2-City.mmdb         # user-supplied
+│   ├── GeoLite2-ASN.mmdb          # user-supplied
+│   ├── iptoasn/ip2asn-v4.tsv      # auto-refreshed
+│   ├── cloud-ranges/{aws,gcp,...}.json  # populated by refresh-cache
+│   ├── rdap/                      # per-IP RDAP responses
+│   └── peeringdb/                 # per-ASN facility lists
+├── data/
+│   └── validator-map.sqlite       # auto-created on first run
+├── .cargo/config.toml             # dev env vars
+└── crates/
+    ├── validator-map-common/      # types, errors, Display+FromStr for tier/status
+    ├── validator-map-pipeline/    # source + http helper + enrichers + resolver
+    ├── validator-map-storage/     # sqlx + SQLite, repos, migrations
+    ├── validator-map-scanner/     # binary: scheduled scanner + refresh-cache
+    └── validator-map-api/         # binary: HTTP API (axum)
+```
+
+Dependency graph:
+
+```
+common ← pipeline
+common ← storage
+common, pipeline, storage ← scanner
+common, storage ← api
+```
+
+The pipeline crate is storage-agnostic — it produces `Resolution` values and lets the scanner persist them. A shared `pipeline::http` module owns the reqwest client construction + a `fetch_json` helper used by all HTTP-based enrichers (rdap, peeringdb, iptoasn) and the Solana RPC source.
+
+## Domain model (lives in `validator-map-common`)
+
+- `Validator { pubkey, stake_lamports, delinquent, gossip, tpu, rpc, version }` — `stake_lamports` is a `u64` in Rust but **serialized as a JSON string** (top mainnet validators carry ~1.5 × 10^16 lamports, exceeding JS's safe-integer range). The Next.js client converts back to `Number` at the API boundary.
+- `Signal` — one piece of evidence: `Rdns`, `Rdap(Asn)`, `Iptoasn(Asn)`, `PeeringdbFacility(Facility)`, `CloudRange { provider, region, cidr }`, `GeoIpCity`, `GeoIpAsn(Asn)`. Always preserved end-to-end as the audit trail. `Signal::as_asn()` extracts the ASN from any ASN-bearing variant.
+- `Asn`, `Facility`
+- `ConfidenceTier` (`datacenter | city | country | unknown`) — implements `Display` + `FromStr` for SQLite binding and parsing.
+- `Confidence { score: f32 (0..=1), tier }`
+- `Location { datacenter, city, country, asn, latitude, longitude }`
+- `Resolution { validator, location, confidence, signals, resolved_at }`
+- `ScanRun`, `ScanStatus` — also `Display + FromStr`.
+
+## Storage (SQLite via sqlx)
+
+Two tables, no history (latest resolution overwrites). Migrations in `crates/validator-map-storage/migrations/`.
+
+```sql
+validators(
+    pubkey TEXT PK, stake_lamports INT, delinquent INT,
+    gossip_ip TEXT, tpu_ip TEXT, rpc_ip TEXT, version TEXT,
+    location_json TEXT, confidence_score REAL, confidence_tier TEXT,
+    signals_json TEXT, last_scanned_at TEXT, last_seen_at TEXT
+);
+
+scan_runs(
+    id INT PK AUTOINCREMENT, started_at TEXT, finished_at TEXT,
+    status TEXT, validators_count INT, error_count INT, error_message TEXT
+);
+```
+
+Indexes: `stake_lamports DESC`, `confidence_tier`, `last_scanned_at`.
+
+After each scan, `delete_stale_since(scan_started_at)` evicts validators that weren't touched in the current scan (covers nodes that left the cluster) and any row whose stake dropped to 0. The `list` query intentionally selects `NULL AS signals_json` — the audit trail is heavy and only the single-validator endpoint needs it.
+
+## API surface (private, consumed by Next.js server)
+
+- `GET /v1/health`
+- `GET /v1/validators` — sorted by stake desc. Query: `?limit` (default+max 20k), `?offset`, `?min_confidence`, `?tier=datacenter|city|country|unknown`, `?country=…`, `?city=…`. Unknown tier values return **400 Bad Request**; empty values are ignored. Filtering on country/city is done via SQLite's `json_extract` over `location_json`. The list response omits `signals` (the audit trail can be heavy); use `/v1/validators/:pubkey` to get them.
+- `GET /v1/validators/:pubkey` — full record including `signals` audit trail
+- `GET /v1/scans/latest`
+- `GET /v1/locations/countries` — distinct countries with validator counts
+
+JSON, no auth, bound to `127.0.0.1:8080`.
+
+## Scanner
 
 ```bash
-cargo build                              # Build entire workspace
-cargo build -p <crate-name>             # Build specific crate
-cargo build --bin <binary-name> --release # Build release binary
-cargo test --all                         # Run all tests
-cargo test -p <crate-name>              # Run tests for a crate
-cargo test -p <crate-name> <test_name>  # Run a single test
-cargo +nightly fmt                       # Format code (nightly required)
-cargo +nightly fmt --check               # Check formatting
-cargo clippy --all                       # Lint
+# Run scheduled (default: every 6h)
+cargo run --bin validator-map-scanner
+
+# Single scan (CLI mode)
+cargo run --bin validator-map-scanner -- --once
+
+# Refresh cloud IP-range snapshots
+cargo run --bin validator-map-scanner -- refresh-cache
 ```
 
-## Rust Edition & Toolchain
+Scan: fetch staked validators → enrich each IP (rDNS, cloud-ranges, iptoasn, GeoIP, RDAP in parallel; PeeringDB in a second wave fed by the ASNs surfaced) → resolve → upsert. Failures during enrichment of a single validator are logged and counted; they don't abort the scan. Completion records a `scan_runs` row.
 
-- **Edition**: 2021 (new library-only crates may use 2024)
-- **Resolver**: Always `"2"` in workspace root (never at crate level)
-- **Nightly**: Required only for `cargo fmt` (unstable rustfmt features)
-- **No rust-toolchain.toml**: Toolchain managed externally
+## External services (all free tiers)
 
-## Workspace Structure
+| Service | Purpose | Auth | Notes |
+|---|---|---|---|
+| Solana RPC `mainnet-beta` | `getClusterNodes`, `getVoteAccounts` | none | public; consider fallback URLs |
+| iptoasn.com | bulk IP → ASN, country, org | none | weekly TSV download (~7MB gz), 14-day cache |
+| MaxMind GeoLite2 | fallback city + ASN | account license key | hand-placed `.mmdb` (see below) |
+| RDAP (rdap.org bootstrap) | registrar org, country | none | unmetered, polite — disk cache |
+| PeeringDB API | ASN → facilities | optional bearer | rate-limited; aggressive disk cache |
+| AWS / GCP / DigitalOcean / Cloudflare | cloud detection | none | static JSONs pulled by `refresh-cache` |
 
-Cargo workspaces with crates under `crates/`. Root contains `Cargo.toml`, `rustfmt.toml`, `Dockerfile`, `.cargo/config.toml` (dev env vars), `profiles/` (JSON config).
+## GeoLite2 setup (one-time)
 
-Crate roles: `-service` (binary entry point), `-common` (shared library), `-rpc`/`-api` (HTTP/JSON-RPC server), `-execution` (business logic), `-cli` (clap-based CLI).
+MaxMind requires a free account and a license key:
 
-## Cargo.toml Conventions
+1. Sign up at https://www.maxmind.com/en/geolite2/signup, generate a license key
+2. Download from https://www.maxmind.com/en/accounts/current/geoip/downloads:
+   - **GeoLite2 ASN** → "Download GZIP"
+   - **GeoLite2 City** → "Download GZIP"
+3. Extract and move the `.mmdb` files into `backend/cache/`:
 
-- **Workspace root**: `resolver = "2"`, `members = ["crates/*"]`, all deps centralized in `[workspace.dependencies]` with exact versions
-- **Crate-level**: `version.workspace = true`, `edition.workspace = true`, use `{ workspace = true, features = [...] }` for deps
-- **Internal crates**: `{ path = "../my-common" }`
-- **Private git crates**: `{ git = "ssh://git@github.com/avnu-labs/...", tag = "v2.7.0" }`
-
-### Dependency Rules
-
-- **Exact pinning** for all versions: `"1.0.98"`, never `"1.0"` or `"^1"`
-- **Git deps**: Use `tag = "vX.Y.Z"` for stable, `branch = "main"` for internal active dev
-- **No custom profiles**: Never add `[profile.dev]` or `[profile.release]`
-
-### Feature Flags
-
-- Gate optional deps: `coingecko = ["dep:avnu-coingecko"]`
-- Gate test utils: `testing = ["dep:testcontainers"]` with `my-crate = { path = ".", features = ["testing"] }` in dev-deps
-- Use `spawn_conditional` for feature-gated services
-
-## Code Style (rustfmt.toml)
-
-```toml
-unstable_features = true
-max_width = 160
-match_block_trailing_comma = true
-newline_style = "Unix"
-chain_width = 120
-tab_spaces = 4
-imports_granularity = "Module"
-reorder_impl_items = true
-group_imports = "StdExternalCrate"
-use_field_init_shorthand = true
+```bash
+tar -xzf ~/Downloads/GeoLite2-City_*.tar.gz -C /tmp
+tar -xzf ~/Downloads/GeoLite2-ASN_*.tar.gz -C /tmp
+mv /tmp/GeoLite2-City_*/GeoLite2-City.mmdb backend/cache/
+mv /tmp/GeoLite2-ASN_*/GeoLite2-ASN.mmdb   backend/cache/
 ```
 
-Key: 160 char width, module-level imports, `StdExternalCrate` grouping (std > external > local).
+Without these, GeoIP enrichment is silently skipped (warning at scanner startup) and most validators stay at country tier instead of city tier.
 
-## Naming Conventions
+## Confidence scoring (rule-based)
 
-- Types/Structs/Enums: `PascalCase`
-- Functions/Methods/Variables: `snake_case`
-- Constants: `SCREAMING_SNAKE_CASE`
-- Module files: `snake_case`
-- No section comments (`// ====` or `// --- Section ---`) - use module structure instead
+Hard-coded in `pipeline::resolver`. No calibration dataset.
 
-## Module Organization
+- **Datacenter (0.8–0.9)** — cloud-range hit, OR rDNS hostname hint + matching/single PeeringDB facility, OR single PeeringDB facility for the ASN.
+- **City (≈0.55)** — GeoIP city resolved.
+- **Country (0.3–0.45)** — only a country, either via ASN registrar (iptoasn/RDAP) or via PeeringDB facilities that all share a country.
+- **Unknown (0.05)** — no usable signal.
 
-Use `mod.rs` convention (not file-based approach):
+Country precedence: GeoIP > ASN registrar (Teraswitch is US-registered but hosts globally; trusting the IP-derived country gives correct results). When a single PeeringDB facility resolves the ASN, that facility's country wins over the IP-derived country (sub-leased blocks routinely geolocate wrong).
 
-```rust
-// In mod.rs: only declarations and re-exports, no logic
-mod event;
-pub use event::*;
+When only a country is known, the resolver fills `latitude`/`longitude` from a small ISO 3166 → centroid table so the frontend map can still position a marker.
 
-mod storage;
-pub use storage::*;
+The 6 cases above are covered by unit tests (`pipeline::resolver::tests::resolve`).
+
+## Build & dev commands
+
+```bash
+cargo build
+cargo test --all                         # 20 unit + 7 storage integration tests
+cargo +nightly fmt
+cargo clippy --all
 ```
 
-Directory convention for endpoints:
-- `mod.rs` = declarations + re-exports only
-- `dto.rs` = query params, response types, validation helpers + tests
-- Feature files = HTTP handlers + tests
+Tests live in:
+- `validator-map-pipeline` — resolver scoring, hostname pattern detection, JSON-RPC parse helpers (20 unit tests).
+- `validator-map-storage/tests/storage_integration.rs` — `upsert`/`list`/`count`/`countries`/`delete_stale_since`/`scan_runs` round-trips against a real SQLite, plus a regression test asserting `stake_lamports` serializes as a JSON string.
 
-## Error Handling
+CLI usage already shown under *Scanner*.
 
-### `thiserror` (library crates) + `anyhow` (binary crates)
+## Decisions log
 
-```rust
-#[derive(Debug, Error)]
-pub enum Error {
-    #[error("internal error {0}")]
-    Internal(String),
-    #[error(transparent)]
-    Database(#[from] avnu_database::Error),
-}
-```
+- **5 crates, two binaries** — scanner and api have very different lifecycles and dep surfaces; storage is shared.
+- **SQLite over Postgres** — single-writer (scanner) + multi-reader (api) fits perfectly. Switch only if we need concurrent writers.
+- **axum over actix-web** — simpler integration with sqlx and tokio.
+- **iptoasn before RDAP** — covers ~99% of validators with one in-memory lookup vs. RDAP's per-IP HTTP round-trip + rate limit. RDAP stays as a backup signal.
+- **Country centroids in resolver, not frontend** — the frontend map renders raw `(lat, lon)`; the resolver is responsible for providing them.
+- **No `ScoringConfig`** — config knobs that aren't read are worse than no knobs. Hardcoded literals until we have ground-truth.
+- **No history tables** — latest-only. Re-add `validator_history` if/when we need to chart drift.
+- **Private API** — `127.0.0.1` bind + Next.js as the only client. No auth, no CORS, no rate limiting needed for MVP.
 
-- Use `#[error(transparent)]` + `#[from]` for upstream error wrapping
-- Manual `From` impls when conversion needs pattern matching
-- Service-level: `pub type Error = anyhow::Error;`
-- **Never leak internal errors** in HTTP/RPC responses - return generic "Internal error"
+## Open questions
 
-## Architecture Patterns
-
-### Service Trait
-
-```rust
-#[async_trait]
-pub trait Service {
-    const NAME: &'static str;
-    type Context: Clone + Send;
-    async fn new(context: Self::Context) -> Self;
-    async fn run(self) -> Result<(), Error>;
-}
-```
-
-Managed by `ServiceManager` (thread-isolated) or `TokioServiceManager` (shared runtime). Auto-restarts on failure.
-
-### Context Pattern
-
-```rust
-#[derive(Clone)]
-pub struct Context {
-    pub configuration: Configuration,
-    pub database: DatabaseClient,
-    pub starknet: StarknetClient,
-    pub messages: Messages<Message>,
-}
-```
-
-Created via `Context::load()`. Implements `Clone`. Passed to all services.
-
-### Configuration via `envy`
-
-```rust
-let config = envy::prefixed("APP_").from_env::<Configuration>()?;
-```
-
-Nested config with `serde_with::with_prefix!`. Profile JSON files in `profiles/` loaded via `APP_PROFILE`.
-
-## Logging & Observability
-
-### Tracing (NEVER `log`)
-
-```rust
-use tracing::{info, warn, error, debug};
-
-// In services, prefer the macro:
-service_log!(info: "new block {}", last_block);
-service_log!(error: "{}", e);
-```
-
-### Metrics
-
-```rust
-metric!(counter[execution_request] = 1, method = "execute");
-metric!(histogram[execution_latency] = duration.as_millis(), method = "process");
-metric!(gauge[block_number] = last_block);
-```
-
-## Testing
-
-### Test Naming (MANDATORY)
-
-```
-should_<action>_when_<condition>
-```
-
-**NEVER use `test_` prefix.**
-
-### Test Structure (MANDATORY)
-
-`#[cfg(test)] mod tests` at bottom of file. Nested modules per function. Given/When/Then comments inside each test body:
-
-```rust
-#[cfg(test)]
-mod tests {
-    use super::*;
-    mod parse_address {
-        use super::*;
-        #[test]
-        fn should_return_felt_when_valid_hex() {
-            // Given
-            let input = "0x123";
-            // When
-            let result = parse_address(input);
-            // Then
-            assert!(result.is_ok());
-        }
-    }
-}
-```
-
-### rstest Parameterized Tests
-
-ALWAYS group by outcome - never mix success/error cases in the same function:
-
-```rust
-#[rstest]
-#[case::valid_hex(vec!["0x123", "0x456"], 2)]
-fn should_parse_valid_signature_when(#[case] input: Vec<&str>, #[case] expected: usize) { ... }
-
-#[rstest]
-#[case::empty(vec![])]
-fn should_reject_invalid_signature_when(#[case] input: Vec<&str>) { ... }
-```
-
-For HTTP endpoints, group by status code: `should_return_400_when`, `should_return_401_when`.
-
-### Test Pragmatism
-
-- Test each behavior once at the lowest level
-- Don't re-test dependencies
-- Avoid trivial tests (constructors, getters)
-- No external mocking frameworks - use trait-based manual mocks with `#[cfg(feature = "testing")]`
-
-## Docker
-
-Multi-stage build with distroless runtime:
-
-```dockerfile
-FROM rust:1.89 as builder
-WORKDIR /build
-COPY ./ .
-RUN cargo build --bin my-service --release
-
-FROM gcr.io/distroless/cc-debian12
-COPY --from=builder /build/target/release/my-service service
-COPY profiles ./profiles
-CMD ["./service"]
-```
-
-- `BUILD_TOKEN` ARG for private git repos (omit for open-source)
-- Runtime: `gcr.io/distroless/cc-debian12`
-- Binary renamed to `service`
-
-## What's NOT Done
-
-- No `clippy.toml`, no crate-level lint attributes
-- No pre-commit hooks, no Makefile
-- No custom Cargo profiles
-- No `.env.example` - use `.cargo/config.toml` for dev env vars
-- Minimal doc comments - code is self-documenting
+- Cache TTLs (RDAP, PeeringDB, cloud ranges): 7 days currently. Tune from observed staleness.
+- Cloud-ranges refresh cadence: today it's manual via `refresh-cache`. Hook into scanner startup if stale > N days?
+- Azure / Hetzner / OVH cloud-range coverage: need a different approach (BGP routes, peeringdb facilities are partial).
+- Ground-truth bootstrap (post-MVP): source ~30 labeled validators from public ops disclosures to back-fit scoring weights.
