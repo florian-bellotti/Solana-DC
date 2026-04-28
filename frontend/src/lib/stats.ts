@@ -1,0 +1,289 @@
+import type { ConfidenceTier, StoredValidator } from "./types";
+
+const LAMPORTS_PER_SOL = 1_000_000_000;
+// Solana mainnet epoch length in slots. ~432,000 slots per epoch (~2 days at
+// 400ms target slot time). A validator's expected leader slots per epoch is
+// approximately stake_share × SLOTS_PER_EPOCH.
+export const SLOTS_PER_EPOCH = 432_000;
+export const SECONDS_PER_SLOT = 0.4;
+
+export interface DatacenterRollup {
+  key: string; // peeringdb_id|name fallback
+  name: string;
+  city: string;
+  country: string;
+  validators: number;
+  totalSol: number;
+  stakeShare: number; // 0..1 of total stake on the network
+  latitude: number | null;
+  longitude: number | null;
+}
+
+export interface CityRollup {
+  key: string; // city|country
+  city: string;
+  country: string;
+  validators: number;
+  totalSol: number;
+  stakeShare: number;
+  latitude: number | null;
+  longitude: number | null;
+}
+
+export interface ValidatorStats {
+  total: number;
+  positioned: number;
+  uniqueCountries: number;
+  uniqueDatacenters: number;
+  tierBreakdown: Record<ConfidenceTier, number>;
+  totalSol: number;
+  delinquent: number;
+  topStake: { validator: StoredValidator; sol: number; stakeShare: number } | null;
+  // Tier-weighted stake share (0..1) — how much of the stake is pinpointable
+  // to a real datacenter vs only known to a country.
+  stakeShareByTier: Record<ConfidenceTier, number>;
+  topDatacenters: DatacenterRollup[];
+  topCities: CityRollup[];
+}
+
+export function computeStats(validators: StoredValidator[]): ValidatorStats {
+  const tierBreakdown: Record<ConfidenceTier, number> = {
+    datacenter: 0,
+    city: 0,
+    country: 0,
+    unknown: 0,
+  };
+  const stakeLamportsByTier: Record<ConfidenceTier, number> = {
+    datacenter: 0,
+    city: 0,
+    country: 0,
+    unknown: 0,
+  };
+  const countries = new Set<string>();
+  const dcMap = new Map<string, DatacenterRollup>();
+  const cityMap = new Map<string, CityRollup>();
+  let positioned = 0;
+  let totalLamports = 0;
+  let topValidator: StoredValidator | null = null;
+  let delinquent = 0;
+
+  for (const v of validators) {
+    tierBreakdown[v.confidence.tier]++;
+    stakeLamportsByTier[v.confidence.tier] += v.stake_lamports;
+    if (typeof v.location.latitude === "number" && typeof v.location.longitude === "number") {
+      positioned++;
+    }
+    if (v.location.country) countries.add(v.location.country);
+    totalLamports += v.stake_lamports;
+    if (!topValidator || v.stake_lamports > topValidator.stake_lamports) topValidator = v;
+    if (v.delinquent) delinquent++;
+
+    // datacenter rollup
+    const f = v.location.datacenter;
+    if (f && f.name) {
+      const k = `${f.peeringdb_id}|${f.name}`;
+      const cur = dcMap.get(k);
+      if (cur) {
+        cur.validators++;
+        cur.totalSol += v.stake_lamports / LAMPORTS_PER_SOL;
+      } else {
+        dcMap.set(k, {
+          key: k,
+          name: f.name,
+          city: f.city,
+          country: f.country,
+          validators: 1,
+          totalSol: v.stake_lamports / LAMPORTS_PER_SOL,
+          stakeShare: 0,
+          latitude: f.latitude ?? v.location.latitude,
+          longitude: f.longitude ?? v.location.longitude,
+        });
+      }
+    }
+
+    // city rollup (only when city is known — country-only validators are
+    // useless for colocation decisions)
+    if (v.location.city && v.location.country) {
+      const k = `${v.location.city}|${v.location.country}`;
+      const cur = cityMap.get(k);
+      if (cur) {
+        cur.validators++;
+        cur.totalSol += v.stake_lamports / LAMPORTS_PER_SOL;
+      } else {
+        cityMap.set(k, {
+          key: k,
+          city: v.location.city,
+          country: v.location.country,
+          validators: 1,
+          totalSol: v.stake_lamports / LAMPORTS_PER_SOL,
+          stakeShare: 0,
+          latitude: v.location.latitude,
+          longitude: v.location.longitude,
+        });
+      }
+    }
+  }
+
+  const totalSol = totalLamports / LAMPORTS_PER_SOL;
+
+  // populate stake shares
+  for (const dc of dcMap.values()) {
+    dc.stakeShare = totalSol > 0 ? dc.totalSol / totalSol : 0;
+  }
+  for (const c of cityMap.values()) {
+    c.stakeShare = totalSol > 0 ? c.totalSol / totalSol : 0;
+  }
+
+  const topDatacenters = Array.from(dcMap.values()).sort((a, b) => b.totalSol - a.totalSol);
+  const topCities = Array.from(cityMap.values()).sort((a, b) => b.totalSol - a.totalSol);
+
+  return {
+    total: validators.length,
+    positioned,
+    uniqueCountries: countries.size,
+    uniqueDatacenters: dcMap.size,
+    tierBreakdown,
+    totalSol,
+    delinquent,
+    topStake: topValidator
+      ? {
+          validator: topValidator,
+          sol: topValidator.stake_lamports / LAMPORTS_PER_SOL,
+          stakeShare: totalSol > 0 ? topValidator.stake_lamports / LAMPORTS_PER_SOL / totalSol : 0,
+        }
+      : null,
+    stakeShareByTier: {
+      datacenter: totalLamports > 0 ? stakeLamportsByTier.datacenter / totalLamports : 0,
+      city: totalLamports > 0 ? stakeLamportsByTier.city / totalLamports : 0,
+      country: totalLamports > 0 ? stakeLamportsByTier.country / totalLamports : 0,
+      unknown: totalLamports > 0 ? stakeLamportsByTier.unknown / totalLamports : 0,
+    },
+    topDatacenters,
+    topCities,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Distance / colocation helpers — the meat of the HFT use case.
+// ---------------------------------------------------------------------------
+
+const EARTH_RADIUS_KM = 6371;
+
+export function haversineKm(lat1: number, lon1: number, lat2: number, lon2: number): number {
+  const toRad = (deg: number) => (deg * Math.PI) / 180;
+  const dLat = toRad(lat2 - lat1);
+  const dLon = toRad(lon2 - lon1);
+  const a =
+    Math.sin(dLat / 2) ** 2 +
+    Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLon / 2) ** 2;
+  return EARTH_RADIUS_KM * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+}
+
+// Approximate fiber latency: speed of light in fiber ≈ 200,000 km/s, plus ~0.7
+// "wiggle factor" for non-great-circle routing → a useful rule of thumb is
+// 1 ms per 100 km RTT. We use the simpler 1 ms / 200 km one-way figure here.
+export function approxLatencyMs(km: number): number {
+  return km / 200; // one-way in fiber
+}
+
+export interface CoverageBand {
+  km: number;
+  validators: number;
+  totalSol: number;
+  stakeShare: number; // 0..1 of total stake within this radius
+  approxLatencyMs: number;
+}
+
+export interface NearestValidator {
+  validator: StoredValidator;
+  distanceKm: number;
+  sol: number;
+  stakeShare: number;
+}
+
+export const DEFAULT_BANDS_KM = [100, 500, 1000, 3000];
+
+export function colocationCoverage(
+  validators: StoredValidator[],
+  candidate: { lat: number; lon: number },
+  totalSol: number,
+  bandsKm: number[] = DEFAULT_BANDS_KM
+): CoverageBand[] {
+  return bandsKm.map((km) => {
+    let count = 0;
+    let solInBand = 0;
+    for (const v of validators) {
+      const lat = v.location.latitude;
+      const lon = v.location.longitude;
+      if (typeof lat !== "number" || typeof lon !== "number") continue;
+      if (haversineKm(candidate.lat, candidate.lon, lat, lon) <= km) {
+        count++;
+        solInBand += v.stake_lamports / LAMPORTS_PER_SOL;
+      }
+    }
+    return {
+      km,
+      validators: count,
+      totalSol: solInBand,
+      stakeShare: totalSol > 0 ? solInBand / totalSol : 0,
+      approxLatencyMs: approxLatencyMs(km),
+    };
+  });
+}
+
+export function nearestValidators(
+  validators: StoredValidator[],
+  candidate: { lat: number; lon: number },
+  totalSol: number,
+  limit = 12
+): NearestValidator[] {
+  const out: NearestValidator[] = [];
+  for (const v of validators) {
+    const lat = v.location.latitude;
+    const lon = v.location.longitude;
+    if (typeof lat !== "number" || typeof lon !== "number") continue;
+    const d = haversineKm(candidate.lat, candidate.lon, lat, lon);
+    const sol = v.stake_lamports / LAMPORTS_PER_SOL;
+    out.push({
+      validator: v,
+      distanceKm: d,
+      sol,
+      stakeShare: totalSol > 0 ? sol / totalSol : 0,
+    });
+  }
+  out.sort((a, b) => a.distanceKm - b.distanceKm);
+  return out.slice(0, limit);
+}
+
+// ---------------------------------------------------------------------------
+// Formatting helpers
+// ---------------------------------------------------------------------------
+
+export function formatSolShort(sol: number): string {
+  if (sol >= 1_000_000) return `${(sol / 1_000_000).toFixed(2)}M`;
+  if (sol >= 1_000) return `${(sol / 1_000).toFixed(1)}k`;
+  return sol.toFixed(0);
+}
+
+export function formatNumber(n: number): string {
+  return new Intl.NumberFormat().format(n);
+}
+
+export function formatPct(share: number, digits = 2): string {
+  return `${(share * 100).toFixed(digits)}%`;
+}
+
+export function formatKm(km: number): string {
+  if (km < 10) return `${km.toFixed(1)} km`;
+  if (km < 1000) return `${km.toFixed(0)} km`;
+  return `${(km / 1000).toFixed(1)}k km`;
+}
+
+export function expectedSlotsPerEpoch(stakeShare: number): number {
+  return Math.round(stakeShare * SLOTS_PER_EPOCH);
+}
+
+export function expectedBlocksPerDay(stakeShare: number): number {
+  // 1 epoch ≈ 2 days — half of slots/epoch is per day.
+  return Math.round(stakeShare * SLOTS_PER_EPOCH * 0.5);
+}
