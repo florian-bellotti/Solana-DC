@@ -23,7 +23,12 @@ For Rust coding conventions (workspace structure, Cargo.toml rules, error handli
 
 ### Phase 2 — active measurement (on-demand)
 
-8. **RIPE Atlas ping** — `validator-map-scanner ripe-disambiguate` triggers ping measurements from a curated probe set (one anchor per major DC city) towards each candidate validator. Used to promote `country`-tier validators to `city` tier when a probe sits within ~3 ms RTT (≈300 km). Credit-budget capped per run; no scan runs it automatically.
+8. **RIPE Atlas adaptive ping** — `validator-map-scanner ripe-disambiguate` runs 1–3 narrowing ping passes per candidate validator:
+   - **Pass 1** picks `probes_per_pass` anchors spread globally (greedy farthest-point sampling over the full anchor pool, ~1 200 anchors fetched live from `/api/v2/anchors/` and cached on disk for 7 days).
+   - **Pass 2 / 3** focus around the previous pass's closest probe. Search radius is derived from the best RTT (`rtt × 100 km/ms × narrow_safety_factor`, floored at 50 km) so we don't over-narrow on noisy first pings.
+   - **Stop** when RTT < `min_rtt_to_stop_ms` (default 0.5 ms — already inside the same DC), or improvement between passes < 5 %, or no anchors left in the radius, or credit budget exhausted.
+
+   Resolver promotes Country/Unknown to City tier (score 0.65) when the closest probe across all passes sits within 3 ms; falls back to Country (0.4) within 10 ms. Won't overwrite a city already pinned by GeoIP/PeeringDB.
 
 ## Crate layout
 
@@ -127,7 +132,14 @@ APP_RIPE_ATLAS_API_KEY=$YOUR_KEY \
 
 Scan: fetch staked validators → enrich each IP (rDNS, cloud-ranges, iptoasn, GeoIP, RDAP in parallel; PeeringDB in a second wave fed by the ASNs surfaced) → resolve → upsert. Failures during enrichment of a single validator are logged and counted; they don't abort the scan. Completion records a `scan_runs` row.
 
-`ripe-disambiguate` is **not** triggered by the regular scan loop — you run it manually. It picks the top-N (by stake) validators currently sitting at the requested tier (`country` or `unknown`), schedules a one-off ping measurement from `ripe_atlas.probes_per_validator` curated probes (default 5), waits for results, builds `RipeAtlasLatency` signals, re-runs the resolver, and upserts. The credit budget (`ripe_atlas.max_credits_per_run`, default 5 000) caps the run independently of `--limit`. Ping costs 10 credits per result; default config gets you ~100 validators per run.
+`ripe-disambiguate` is **not** triggered by the regular scan loop — you run it manually. For each top-N (by stake) candidate at the requested tier, the scanner:
+
+1. Loads the anchor registry (auto-fetches fresh from `/api/v2/anchors/` if the cache is older than `anchors_cache_ttl_seconds`, default 7 days).
+2. Calls `adaptive_locate` which runs 1–3 ping passes per validator (see "Phase 2" above).
+3. Re-runs the resolver with the original signals + the new `RipeAtlasLatency` signals.
+4. Upserts.
+
+Credit accounting: ping = 10 credits per result. Worst case = `probes_per_pass × max_passes × 10` per validator (default 5 × 3 × 10 = 150). Most validators converge in 1–2 passes (50–100 credits). The budget (`ripe_atlas.max_credits_per_run`, default 10 000 ≈ 65–200 validators) caps the run regardless of `--limit`.
 
 ## External services (all free tiers)
 

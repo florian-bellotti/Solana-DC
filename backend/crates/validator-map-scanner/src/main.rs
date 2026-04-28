@@ -12,7 +12,7 @@ use tokio::time::sleep;
 use tracing_subscriber::EnvFilter;
 use validator_map_common::{ConfidenceTier, Resolution, Result, ScanStatus, Validator};
 use validator_map_pipeline::enrichment::refresh_cache;
-use validator_map_pipeline::measurement::{results_to_signals, select_probes, RipeAtlasClient};
+use validator_map_pipeline::measurement::{adaptive_locate, AnchorRegistry, RipeAtlasClient};
 use validator_map_pipeline::resolver::Resolver;
 use validator_map_pipeline::{Configuration, Pipeline};
 use validator_map_storage::{Database, ScanRunRepo, StoredValidator, ValidatorListQuery, ValidatorRepo};
@@ -205,40 +205,43 @@ async fn run_one_scan(pipeline: &Arc<Pipeline>, database: &Database) -> Result<(
     Ok(())
 }
 
-const RIPE_PING_CREDITS_PER_RESULT: u64 = 10;
+const PING_CREDITS_PER_RESULT: u64 = 10;
 
 async fn run_ripe_disambiguate(config: &Configuration, database: &Database, limit: usize, tier: ConfidenceTier) -> Result<()> {
+    if limit == 0 {
+        tracing::info!("--limit 0; nothing to do");
+        return Ok(());
+    }
+
     let Some(client) = RipeAtlasClient::from_config(&config.ripe_atlas)? else {
         tracing::error!("RIPE Atlas API key not configured (set ripe_atlas.api_key in profile or APP_RIPE_ATLAS_API_KEY env)");
         return Ok(());
     };
 
-    let probes = select_probes(config.ripe_atlas.probes_per_validator);
-    let probe_ids: Vec<u64> = probes.iter().map(|p| p.id).collect();
-    if probe_ids.is_empty() {
-        return Err(validator_map_common::Error::Measurement("no probes selected".into()));
+    // Anchor list. Refreshed transparently when stale; falls back to the
+    // embedded list when the API is unreachable AND no cached copy exists.
+    let anchor_client = RipeAtlasClient::unauthenticated(&config.ripe_atlas.base_url)?;
+    let registry = AnchorRegistry::load_or_refresh(&anchor_client, &config.cache_dir, config.ripe_atlas.anchors_cache_ttl_seconds).await?;
+    if registry.anchors.is_empty() {
+        return Err(validator_map_common::Error::Measurement("no RIPE Atlas anchors available".into()));
     }
-    let credits_per_validator = (probe_ids.len() as u64) * RIPE_PING_CREDITS_PER_RESULT;
-    let max_validators = (config.ripe_atlas.max_credits_per_run / credits_per_validator) as usize;
 
-    if limit == 0 {
-        tracing::info!("--limit 0; nothing to do");
-        return Ok(());
+    let max_credits_per_validator = (config.ripe_atlas.probes_per_pass as u64) * (config.ripe_atlas.max_passes as u64) * PING_CREDITS_PER_RESULT;
+    if max_credits_per_validator == 0 {
+        return Err(validator_map_common::Error::Measurement("probes_per_pass × max_passes is zero".into()));
     }
-    if max_validators == 0 {
+    if config.ripe_atlas.max_credits_per_run < max_credits_per_validator {
         tracing::warn!(
             max_credits = config.ripe_atlas.max_credits_per_run,
-            credits_per_validator,
-            "credit budget too small for even one validator"
+            max_credits_per_validator,
+            "budget < worst-case per validator (still fine if early-stopping kicks in)"
         );
-        return Ok(());
     }
-    let to_run = limit.min(max_validators);
 
     let repo = ValidatorRepo::new(database);
     let candidates = repo
         .list(&ValidatorListQuery {
-            limit: to_run as u64,
+            limit: limit as u64,
             offset: 0,
             tier: Some(tier),
             ..Default::default()
@@ -247,46 +250,46 @@ async fn run_ripe_disambiguate(config: &Configuration, database: &Database, limi
 
     tracing::info!(
         candidates = candidates.len(),
-        probes = probe_ids.len(),
-        credits_per_validator,
+        anchors = registry.anchors.len(),
+        probes_per_pass = config.ripe_atlas.probes_per_pass,
+        max_passes = config.ripe_atlas.max_passes,
         budget = config.ripe_atlas.max_credits_per_run,
         "ripe-disambiguate starting"
     );
 
     let resolver = Resolver::new();
-    let mut credits_used = 0u64;
-    let mut promoted_to_city = 0u64;
-    let mut still_country = 0u64;
+    let mut total_credits_used = 0u64;
+    let mut total_passes = 0u64;
+    let mut promoted = 0u64;
+    let mut unchanged = 0u64;
     let mut errors = 0u64;
 
     for candidate in candidates {
+        let remaining = config.ripe_atlas.max_credits_per_run.saturating_sub(total_credits_used);
+        if remaining < PING_CREDITS_PER_RESULT * config.ripe_atlas.probes_per_pass as u64 {
+            tracing::info!(remaining, "credit budget exhausted; stopping");
+            break;
+        }
+
         let Some(ip) = pick_ip(&candidate) else {
             tracing::trace!(pubkey = %candidate.pubkey, "skip (no IP)");
             continue;
         };
 
-        let msm_id = match client.create_one_off_ping(ip, &probe_ids).await {
-            Ok(id) => id,
-            Err(e) => {
-                tracing::warn!(pubkey = %candidate.pubkey, error = %e, "ripe schedule failed");
-                errors += 1;
-                continue;
-            },
-        };
-        credits_used += credits_per_validator;
-
-        let results = match client.wait_for_results(msm_id).await {
+        let result = match adaptive_locate(&client, &registry, ip, &config.ripe_atlas, remaining).await {
             Ok(r) => r,
             Err(e) => {
-                tracing::warn!(pubkey = %candidate.pubkey, msm_id, error = %e, "ripe results failed");
+                tracing::warn!(pubkey = %candidate.pubkey, error = %e, "adaptive_locate failed");
                 errors += 1;
                 continue;
             },
         };
+        total_credits_used += result.credits_used;
+        total_passes += result.passes.len() as u64;
 
-        let new_signals = results_to_signals(probes, &results);
+        let new_signals = result.all_signals();
         if new_signals.is_empty() {
-            tracing::debug!(pubkey = %candidate.pubkey, msm_id, "ripe returned no usable RTTs");
+            tracing::debug!(pubkey = %candidate.pubkey, "no usable RTTs from any pass");
             continue;
         }
 
@@ -310,13 +313,21 @@ async fn run_ripe_disambiguate(config: &Configuration, database: &Database, limi
             continue;
         }
 
-        match new_tier {
-            ConfidenceTier::City | ConfidenceTier::Datacenter => promoted_to_city += 1,
-            _ => still_country += 1,
+        if matches!(new_tier, ConfidenceTier::City | ConfidenceTier::Datacenter) {
+            promoted += 1;
+        } else {
+            unchanged += 1;
         }
     }
 
-    tracing::info!(credits_used, promoted_to_city, still_country, errors, "ripe-disambiguate complete");
+    tracing::info!(
+        credits_used = total_credits_used,
+        total_passes,
+        promoted,
+        unchanged,
+        errors,
+        "ripe-disambiguate complete"
+    );
     Ok(())
 }
 

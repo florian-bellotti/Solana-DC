@@ -53,14 +53,27 @@ pub struct RipeAtlasConfig {
     /// Override via env var `APP_RIPE_ATLAS_API_KEY` if you don't want it on disk.
     pub api_key: Option<String>,
     /// Hard cap on credits consumed in one `ripe-disambiguate` run. RIPE Atlas
-    /// charges ~10 credits per ping result; e.g. 5 probes × 100 validators
-    /// ≈ 5 000 credits.
+    /// charges 10 credits per ping result. With default 5 probes × 3 passes
+    /// = 150 credits per validator in the worst case (most converge in 1–2
+    /// passes, ≈80–100 credits average).
     pub max_credits_per_run: u64,
-    /// How many probes to use per validator. More = better triangulation,
-    /// proportionally more credits.
-    pub probes_per_validator: usize,
+    /// How many anchors to ping per pass.
+    pub probes_per_pass: usize,
+    /// How many adaptive narrowing passes to attempt before giving up.
+    /// 1 = no refinement, just one shot from globally-diverse anchors.
+    pub max_passes: usize,
+    /// Stop refining when the closest anchor RTT drops under this threshold —
+    /// at <0.5 ms we're already inside the same metro/DC.
+    pub min_rtt_to_stop_ms: f64,
+    /// Multiplier applied to the RTT-derived max-distance when computing the
+    /// pass-N+1 search radius. RTT × 100 km/ms gives a one-way speed-of-light
+    /// upper bound; the safety factor accounts for non-direct fiber routing.
+    pub narrow_safety_factor: f64,
     /// How long to wait for measurement results before giving up (seconds).
     pub measurement_timeout_seconds: u64,
+    /// TTL on the cached anchor list (seconds). Anchors don't move daily;
+    /// 7 days is a sensible default.
+    pub anchors_cache_ttl_seconds: u64,
 }
 
 impl Configuration {
