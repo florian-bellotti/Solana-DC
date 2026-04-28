@@ -13,6 +13,7 @@ pub struct Configuration {
     pub peeringdb: PeeringDbConfig,
     pub rdap: RdapConfig,
     pub geoip: GeoIpConfig,
+    pub ripe_atlas: RipeAtlasConfig,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -44,6 +45,22 @@ pub struct RdapConfig {
 pub struct GeoIpConfig {
     pub city_mmdb_path: PathBuf,
     pub asn_mmdb_path: PathBuf,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RipeAtlasConfig {
+    pub base_url: String,
+    /// Override via env var `APP_RIPE_ATLAS_API_KEY` if you don't want it on disk.
+    pub api_key: Option<String>,
+    /// Hard cap on credits consumed in one `ripe-disambiguate` run. RIPE Atlas
+    /// charges ~10 credits per ping result; e.g. 5 probes × 100 validators
+    /// ≈ 5 000 credits.
+    pub max_credits_per_run: u64,
+    /// How many probes to use per validator. More = better triangulation,
+    /// proportionally more credits.
+    pub probes_per_validator: usize,
+    /// How long to wait for measurement results before giving up (seconds).
+    pub measurement_timeout_seconds: u64,
 }
 
 impl Configuration {

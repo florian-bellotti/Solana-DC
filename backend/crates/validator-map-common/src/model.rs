@@ -62,6 +62,16 @@ pub enum Signal {
         longitude: Option<f64>,
     },
     GeoIpAsn(Asn),
+    /// One ping measurement from a RIPE Atlas probe. Multiple of these on the
+    /// same validator are produced by a single `ripe-disambiguate` run.
+    RipeAtlasLatency {
+        probe_id: u64,
+        probe_city: Option<String>,
+        probe_country: Option<String>,
+        probe_latitude: Option<f64>,
+        probe_longitude: Option<f64>,
+        rtt_ms: f64,
+    },
 }
 
 impl Signal {

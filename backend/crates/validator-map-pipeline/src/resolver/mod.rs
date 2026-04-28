@@ -108,6 +108,31 @@ impl Resolver {
             score = 0.8;
         }
 
+        // RIPE Atlas active measurement: if the smallest RTT is small enough
+        // to fit inside one metro and we don't already have a city pinned by
+        // a stronger signal (datacenter, single-facility), promote to City
+        // tier using the closest probe's location.
+        if !matches!(tier, ConfidenceTier::Datacenter) {
+            if let Some(closest) = closest_ripe_probe(signals) {
+                if location.city.is_none() && closest.rtt_ms < 3.0 {
+                    location.city = closest.probe_city.clone();
+                    if let Some(c) = &closest.probe_country {
+                        location.country = Some(c.clone());
+                    }
+                    location.latitude = closest.probe_latitude;
+                    location.longitude = closest.probe_longitude;
+                    tier = ConfidenceTier::City;
+                    score = 0.65;
+                } else if location.country.is_none() && closest.rtt_ms < 10.0 {
+                    if let Some(c) = &closest.probe_country {
+                        location.country = Some(c.clone());
+                        tier = ConfidenceTier::Country;
+                        score = 0.4;
+                    }
+                }
+            }
+        }
+
         // Fallback: if nothing above raised the tier, fall back to whatever
         // we know from GeoIP/ASN. This catches the case where hostname_dc is
         // Some but the ASN has many facilities across countries — without
@@ -142,6 +167,45 @@ impl Resolver {
 
         (location, Confidence { score, tier })
     }
+}
+
+/// Holds the smallest RTT we have for a validator alongside the probe it
+/// came from — used by the resolver to promote country/unknown tier to city
+/// when a probe was geographically close enough.
+struct ClosestProbe<'a> {
+    rtt_ms: f64,
+    probe_city: &'a Option<String>,
+    probe_country: &'a Option<String>,
+    probe_latitude: Option<f64>,
+    probe_longitude: Option<f64>,
+}
+
+fn closest_ripe_probe(signals: &[Signal]) -> Option<ClosestProbe<'_>> {
+    let mut best: Option<ClosestProbe<'_>> = None;
+    for s in signals {
+        if let Signal::RipeAtlasLatency {
+            probe_city,
+            probe_country,
+            probe_latitude,
+            probe_longitude,
+            rtt_ms,
+            ..
+        } = s
+        {
+            let candidate = ClosestProbe {
+                rtt_ms: *rtt_ms,
+                probe_city,
+                probe_country,
+                probe_latitude: *probe_latitude,
+                probe_longitude: *probe_longitude,
+            };
+            best = Some(match best {
+                Some(b) if b.rtt_ms <= candidate.rtt_ms => b,
+                _ => candidate,
+            });
+        }
+    }
+    best
 }
 
 /// If every facility for an ASN sits in the same country, return that country.
@@ -478,6 +542,63 @@ mod tests {
             assert_eq!(location.city.as_deref(), Some("Tokyo"));
             // GeoIP-resolved city promotes us to City tier via the fallthrough.
             assert_eq!(confidence.tier, ConfidenceTier::City);
+        }
+
+        fn ripe(probe_id: u64, city: &str, country: &str, lat: f64, lon: f64, rtt: f64) -> Signal {
+            Signal::RipeAtlasLatency {
+                probe_id,
+                probe_city: Some(city.into()),
+                probe_country: Some(country.into()),
+                probe_latitude: Some(lat),
+                probe_longitude: Some(lon),
+                rtt_ms: rtt,
+            }
+        }
+
+        #[test]
+        fn should_promote_to_city_when_ripe_probe_under_3ms() {
+            // Given — only ASN-derived country, plus a RIPE probe at 1.2 ms in Frankfurt.
+            let signals = vec![
+                Signal::Iptoasn(asn(0, Some("DE"))),
+                ripe(6151, "Frankfurt am Main", "DE", 50.11, 8.68, 1.2),
+                ripe(6207, "Amsterdam", "NL", 52.37, 4.89, 7.5),
+            ];
+            // When
+            let (location, confidence) = Resolver::new().resolve(&validator(), &signals);
+            // Then — sub-3ms wins, promotes to City
+            assert_eq!(confidence.tier, ConfidenceTier::City);
+            assert_eq!(location.city.as_deref(), Some("Frankfurt am Main"));
+            assert_eq!(location.country.as_deref(), Some("DE"));
+            assert_eq!(location.latitude, Some(50.11));
+        }
+
+        #[test]
+        fn should_keep_country_tier_when_all_ripe_rtts_above_3ms() {
+            // Given — closest probe is 5.5 ms (same continent, not same metro)
+            let signals = vec![Signal::Iptoasn(asn(0, Some("DE"))), ripe(6151, "Frankfurt am Main", "DE", 50.11, 8.68, 5.5)];
+            // When
+            let (location, confidence) = Resolver::new().resolve(&validator(), &signals);
+            // Then — too far for city promotion; stays Country (already had country from iptoasn)
+            assert_eq!(confidence.tier, ConfidenceTier::Country);
+            assert!(location.city.is_none());
+        }
+
+        #[test]
+        fn should_not_overwrite_city_with_ripe_when_geoip_already_known() {
+            // Given — GeoIP already pinned Berlin; a RIPE hit in Frankfurt should not overwrite.
+            let signals = vec![
+                Signal::GeoIpCity {
+                    city: Some("Berlin".into()),
+                    country: "DE".into(),
+                    latitude: Some(52.52),
+                    longitude: Some(13.40),
+                },
+                ripe(6151, "Frankfurt am Main", "DE", 50.11, 8.68, 0.8),
+            ];
+            // When
+            let (location, _) = Resolver::new().resolve(&validator(), &signals);
+            // Then — Berlin stays
+            assert_eq!(location.city.as_deref(), Some("Berlin"));
         }
 
         #[test]

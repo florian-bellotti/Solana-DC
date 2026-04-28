@@ -100,3 +100,62 @@ cargo clippy --all && cargo +nightly fmt --check          # both clean
 
 ### Status
 All Round 1 issues closed. Ready for Round 2 QA.
+
+---
+
+## Phase 2 — RIPE Atlas active measurement — 2026-04-28
+
+Phase 2 of the pipeline (active disambiguation) is now implemented and live-tested against the real RIPE Atlas REST API.
+
+### Architecture
+- **`pipeline::measurement::ripe_atlas`** — REST client (`RipeAtlasClient`) with `from_config()` (returns `Ok(None)` when no API key — clean disable path), `create_one_off_ping(target, probe_ids)`, `wait_for_results(msm_id)`, `stop(msm_id)`. Authenticated via `Authorization: Key <api_key>` header.
+- **`CURATED_PROBES`** — hand-picked anchor list (18 probes covering Frankfurt, Amsterdam, London, Paris, Stockholm, Madrid, Vilnius, Ashburn, NY, Chicago, Dallas, LA, Toronto, Tokyo, Singapore, Hong Kong, Sydney, São Paulo). Bundled to avoid a probe-registry round-trip every run. `select_probes(n)` returns the first `n`.
+- **`Signal::RipeAtlasLatency`** — new variant carrying `probe_id`, `probe_city/country/lat/lon`, `rtt_ms`. Persisted in `signals_json` like every other signal, viewable on `/v1/validators/:pubkey`.
+- **Resolver** — when `tier != Datacenter`, looks at the closest RIPE probe; if `rtt < 3 ms` and no city is set, promotes to `City` tier with the probe's city/country/coords (score 0.65). If `rtt < 10 ms` and no country is set, sets the country (Country tier, score 0.4). Won't overwrite a city already set by GeoIP/PeeringDB.
+- **Scanner subcommand** `ripe-disambiguate [--limit N] [--tier country|unknown]` — picks top-N (by stake) validators at the requested tier from the DB, schedules `probes_per_validator` × N pings, waits for results, builds signals, re-resolves, upserts. Credit-budget capped (`ripe_atlas.max_credits_per_run`, ping=10 credits/result). Env-overridable API key via `APP_RIPE_ATLAS_API_KEY`.
+
+### Config additions (`profiles/mainnet.json`)
+```json
+"ripe_atlas": {
+  "base_url": "https://atlas.ripe.net/api/v2",
+  "api_key": null,
+  "max_credits_per_run": 5000,
+  "probes_per_validator": 5,
+  "measurement_timeout_seconds": 120
+}
+```
+
+### New tests (5)
+- `should_promote_to_city_when_ripe_probe_under_3ms` — sub-3ms wins, sets city + coords
+- `should_keep_country_tier_when_all_ripe_rtts_above_3ms` — 5ms doesn't promote
+- `should_not_overwrite_city_with_ripe_when_geoip_already_known` — GeoIP wins
+- `select_probes::should_return_n_probes_when_n_within_curated_size`
+- `select_probes::should_clamp_to_curated_size_when_n_too_large`
+- 2 `results_to_signals` cases (drop missing RTTs, skip unknown probe IDs)
+
+Total: **34 tests** (25 pipeline + 7 storage + 2 RIPE-helper), 0 fail.
+
+### Live verification
+```
+$ APP_RIPE_ATLAS_API_KEY=fake ./target/debug/validator-map-scanner ripe-disambiguate --limit 1
+INFO ripe-disambiguate starting candidates=1 probes=5 credits_per_validator=50 budget=5000
+WARN ripe schedule failed pubkey=Fd7btgy… error=measurement error create measurement 401 Unauthorized: {"error":{"detail":"The provided API key does not exist","status":401,…}}
+INFO ripe-disambiguate complete credits_used=0 promoted_to_city=0 still_country=0 errors=1
+```
+End-to-end network path verified — real RIPE Atlas API hit, structured error returned, scanner logs cleanly and exits zero.
+
+Edge cases verified:
+- `--tier garbage` → clean error via `ConfidenceTier::from_str`
+- `--tier unknown` (no candidates in DB) → "candidates=0", no API calls
+- `--limit 0` → "nothing to do" + early exit
+- Budget too small for one validator → warn + early exit
+- No API key (profile + env empty) → "API key not configured" + exit 0
+
+### Setup steps for the user
+1. `https://atlas.ripe.net/sso/login` — create account
+2. `https://atlas.ripe.net/keys/` — create API key with **"Schedule a new measurement"** + **"Stop a measurement"** permissions
+3. Either: paste into `backend/profiles/mainnet.json::ripe_atlas.api_key`, or export `APP_RIPE_ATLAS_API_KEY=<key>` (preferred — keeps the key out of git)
+4. Run: `cargo run --bin validator-map-scanner -- ripe-disambiguate --limit 50 --tier country`
+
+### Status
+Phase 2 wired and tested up to the real RIPE 401. Awaiting a real API key for an end-to-end measurement run that actually returns RTTs and re-tiers validators.

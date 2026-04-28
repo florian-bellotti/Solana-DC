@@ -1,5 +1,6 @@
 pub mod enrichment;
 pub mod http;
+pub mod measurement;
 pub mod resolver;
 pub mod source;
 

@@ -23,5 +23,13 @@
     "geoip": {
         "city_mmdb_path": "cache/GeoLite2-City.mmdb",
         "asn_mmdb_path": "cache/GeoLite2-ASN.mmdb"
+    },
+    "ripe_atlas": {
+        "base_url": "https://atlas.ripe.net/api/v2",
+        "api_key": null,
+        "max_credits_per_run": 5000,
+        "probes_per_validator": 5,
+        "measurement_timeout_seconds": 120
     }
 }
+

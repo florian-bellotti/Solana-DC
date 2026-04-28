@@ -10,6 +10,8 @@ pub enum Error {
     Source(String),
     #[error("enrichment error {0}")]
     Enrichment(String),
+    #[error("measurement error {0}")]
+    Measurement(String),
     #[error("storage error {0}")]
     Storage(String),
     #[error("io error {0}")]

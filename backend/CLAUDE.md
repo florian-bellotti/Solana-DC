@@ -9,9 +9,9 @@ The frontend never talks to this API directly from the browser — all calls are
 
 For Rust coding conventions (workspace structure, Cargo.toml rules, error handling, naming, testing, logging), see `docs/coding-style.md`. This file documents only what is project-specific. All `cargo` commands run from this `backend/` directory.
 
-## MVP scope (Phase 1 only — no RIPE Atlas)
+## Pipeline stages
 
-Passive enrichment, no active probing. Pipeline stages:
+### Phase 1 — passive enrichment (every scan)
 
 1. **Source** — Solana RPC `getClusterNodes` + `getVoteAccounts`, merged. Non-staked gossip participants (RPC-only, closed vote accounts) are dropped at this stage so they never burn enrichment budget.
 2. **rDNS** — PTR per IP via `hickory-resolver`.
@@ -21,7 +21,9 @@ Passive enrichment, no active probing. Pipeline stages:
 6. **RDAP** — registry lookup against `rdap.org`, with on-disk cache.
 7. **PeeringDB** — ASN → list of facilities, in parallel for all ASNs surfaced in the previous stages. Disk-cached.
 
-Active measurement (RIPE Atlas) is out of scope for this MVP. The pipeline leaves room for it as a future stage but no code yet.
+### Phase 2 — active measurement (on-demand)
+
+8. **RIPE Atlas ping** — `validator-map-scanner ripe-disambiguate` triggers ping measurements from a curated probe set (one anchor per major DC city) towards each candidate validator. Used to promote `country`-tier validators to `city` tier when a probe sits within ~3 ms RTT (≈300 km). Credit-budget capped per run; no scan runs it automatically.
 
 ## Crate layout
 
@@ -66,7 +68,7 @@ The pipeline crate is storage-agnostic — it produces `Resolution` values and l
 ## Domain model (lives in `validator-map-common`)
 
 - `Validator { pubkey, stake_lamports, delinquent, gossip, tpu, rpc, version }` — `stake_lamports` is a `u64` in Rust but **serialized as a JSON string** (top mainnet validators carry ~1.5 × 10^16 lamports, exceeding JS's safe-integer range). The Next.js client converts back to `Number` at the API boundary.
-- `Signal` — one piece of evidence: `Rdns`, `Rdap(Asn)`, `Iptoasn(Asn)`, `PeeringdbFacility(Facility)`, `CloudRange { provider, region, cidr }`, `GeoIpCity`, `GeoIpAsn(Asn)`. Always preserved end-to-end as the audit trail. `Signal::as_asn()` extracts the ASN from any ASN-bearing variant.
+- `Signal` — one piece of evidence: `Rdns`, `Rdap(Asn)`, `Iptoasn(Asn)`, `PeeringdbFacility(Facility)`, `CloudRange { provider, region, cidr }`, `GeoIpCity`, `GeoIpAsn(Asn)`, `RipeAtlasLatency { probe_id, probe_city, probe_country, probe_latitude, probe_longitude, rtt_ms }`. Always preserved end-to-end as the audit trail. `Signal::as_asn()` extracts the ASN from any ASN-bearing variant.
 - `Asn`, `Facility`
 - `ConfidenceTier` (`datacenter | city | country | unknown`) — implements `Display` + `FromStr` for SQLite binding and parsing.
 - `Confidence { score: f32 (0..=1), tier }`
@@ -117,9 +119,15 @@ cargo run --bin validator-map-scanner -- --once
 
 # Refresh cloud IP-range snapshots
 cargo run --bin validator-map-scanner -- refresh-cache
+
+# Phase 2: disambiguate country-tier validators with RIPE Atlas pings
+APP_RIPE_ATLAS_API_KEY=$YOUR_KEY \
+  cargo run --bin validator-map-scanner -- ripe-disambiguate --limit 50 --tier country
 ```
 
 Scan: fetch staked validators → enrich each IP (rDNS, cloud-ranges, iptoasn, GeoIP, RDAP in parallel; PeeringDB in a second wave fed by the ASNs surfaced) → resolve → upsert. Failures during enrichment of a single validator are logged and counted; they don't abort the scan. Completion records a `scan_runs` row.
+
+`ripe-disambiguate` is **not** triggered by the regular scan loop — you run it manually. It picks the top-N (by stake) validators currently sitting at the requested tier (`country` or `unknown`), schedules a one-off ping measurement from `ripe_atlas.probes_per_validator` curated probes (default 5), waits for results, builds `RipeAtlasLatency` signals, re-runs the resolver, and upserts. The credit budget (`ripe_atlas.max_credits_per_run`, default 5 000) caps the run independently of `--limit`. Ping costs 10 credits per result; default config gets you ~100 validators per run.
 
 ## External services (all free tiers)
 
@@ -131,6 +139,7 @@ Scan: fetch staked validators → enrich each IP (rDNS, cloud-ranges, iptoasn, G
 | RDAP (rdap.org bootstrap) | registrar org, country | none | unmetered, polite — disk cache |
 | PeeringDB API | ASN → facilities | optional bearer | rate-limited; aggressive disk cache |
 | AWS / GCP / DigitalOcean / Cloudflare | cloud detection | none | static JSONs pulled by `refresh-cache` |
+| RIPE Atlas | active ping measurement (Phase 2) | API key | `ripe_atlas.api_key` in profile or `APP_RIPE_ATLAS_API_KEY` env. Free starter credit pool covers thousands of measurements. |
 
 ## GeoLite2 setup (one-time)
 
@@ -156,8 +165,8 @@ Without these, GeoIP enrichment is silently skipped (warning at scanner startup)
 Hard-coded in `pipeline::resolver`. No calibration dataset.
 
 - **Datacenter (0.8–0.9)** — cloud-range hit, OR rDNS hostname hint + matching/single PeeringDB facility, OR single PeeringDB facility for the ASN.
-- **City (≈0.55)** — GeoIP city resolved.
-- **Country (0.3–0.45)** — only a country, either via ASN registrar (iptoasn/RDAP) or via PeeringDB facilities that all share a country.
+- **City (0.55–0.65)** — GeoIP city resolved (0.55), or RIPE Atlas probe within ≤3 ms RTT (0.65 — slightly higher because the latency bound is harder to fake).
+- **Country (0.3–0.45)** — only a country, either via ASN registrar (iptoasn/RDAP) or via PeeringDB facilities that all share a country, or via a RIPE Atlas probe within ≤10 ms in a country we didn't have yet (0.4).
 - **Unknown (0.05)** — no usable signal.
 
 Country precedence: GeoIP > ASN registrar (Teraswitch is US-registered but hosts globally; trusting the IP-derived country gives correct results). When a single PeeringDB facility resolves the ASN, that facility's country wins over the IP-derived country (sub-leased blocks routinely geolocate wrong).
