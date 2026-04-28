@@ -36,7 +36,11 @@ impl AdaptiveResult {
 /// Light in fibre travels at ~⅔c. RTT covers a round-trip, so dividing by 2
 /// gives the one-way; we then multiply by speed.
 const KM_PER_MS_ONE_WAY: f64 = 100.0;
-const PING_CREDITS_PER_RESULT: u64 = 10;
+/// Credits charged per probe for a one-off ping with 3 packets. RIPE bills
+/// 2 credits per packet per probe-result; our `create_one_off_ping` requests
+/// 3 packets, so 6 credits per probe. (Confirmed against the live API:
+/// `5 probes × 3 packets = 30 cr` reported in the schedule response.)
+const PING_CREDITS_PER_PROBE: u64 = 6;
 
 /// Iteratively narrow down a target's location: start with a globally-diverse
 /// pass, then refocus around the closest probe each subsequent pass. Stops
@@ -72,7 +76,7 @@ pub async fn adaptive_locate(
             break;
         }
 
-        let pass_cost = probes.len() as u64 * PING_CREDITS_PER_RESULT;
+        let pass_cost = probes.len() as u64 * PING_CREDITS_PER_PROBE;
         if credits_used + pass_cost > credit_budget {
             tracing::debug!(pass = pass_idx, credits_used, pass_cost, credit_budget, "would exceed budget; stopping");
             break;

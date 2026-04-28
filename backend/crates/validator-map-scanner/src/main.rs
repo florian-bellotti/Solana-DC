@@ -205,7 +205,10 @@ async fn run_one_scan(pipeline: &Arc<Pipeline>, database: &Database) -> Result<(
     Ok(())
 }
 
-const PING_CREDITS_PER_RESULT: u64 = 10;
+/// Mirrors the constant in `pipeline::measurement::adaptive` — RIPE Atlas
+/// charges 2 credits per packet per probe; with our 3-packet pings that's
+/// 6 credits per probe per pass.
+const PING_CREDITS_PER_PROBE: u64 = 6;
 
 async fn run_ripe_disambiguate(config: &Configuration, database: &Database, limit: usize, tier: ConfidenceTier) -> Result<()> {
     if limit == 0 {
@@ -226,7 +229,7 @@ async fn run_ripe_disambiguate(config: &Configuration, database: &Database, limi
         return Err(validator_map_common::Error::Measurement("no RIPE Atlas anchors available".into()));
     }
 
-    let max_credits_per_validator = (config.ripe_atlas.probes_per_pass as u64) * (config.ripe_atlas.max_passes as u64) * PING_CREDITS_PER_RESULT;
+    let max_credits_per_validator = (config.ripe_atlas.probes_per_pass as u64) * (config.ripe_atlas.max_passes as u64) * PING_CREDITS_PER_PROBE;
     if max_credits_per_validator == 0 {
         return Err(validator_map_common::Error::Measurement("probes_per_pass × max_passes is zero".into()));
     }
@@ -266,7 +269,7 @@ async fn run_ripe_disambiguate(config: &Configuration, database: &Database, limi
 
     for candidate in candidates {
         let remaining = config.ripe_atlas.max_credits_per_run.saturating_sub(total_credits_used);
-        if remaining < PING_CREDITS_PER_RESULT * config.ripe_atlas.probes_per_pass as u64 {
+        if remaining < PING_CREDITS_PER_PROBE * config.ripe_atlas.probes_per_pass as u64 {
             tracing::info!(remaining, "credit budget exhausted; stopping");
             break;
         }
