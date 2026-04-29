@@ -62,22 +62,15 @@ export function GridModularShell({
       className="mx-auto flex w-full max-w-[1240px] flex-col gap-5 px-6 pb-24 pt-10"
       style={{ color: "var(--fg)" }}
     >
-      {/* Top bar */}
-      <div className="flex flex-wrap items-baseline justify-between gap-3 px-1 text-[11px] font-bold uppercase tracking-[0.18em]">
-        <span style={{ color: "var(--fg)" }}>validator-map</span>
-        <span style={{ color: "var(--fg-muted)" }}>Solana validator infrastructure</span>
-        <span
-          className="inline-flex items-center gap-1.5"
-          style={{ color: backendError ? "var(--danger)" : "var(--fg-muted)" }}
-          title={backendError ? backendError : `Last scan ${date}`}
+      {backendError ? (
+        <div
+          className="flex items-center gap-2 border px-3 py-2 text-xs font-semibold"
+          style={{ borderColor: "var(--danger)", color: "var(--danger)", borderRadius: "var(--radius)" }}
         >
-          <span
-            className="inline-block h-2 w-2 rounded-full"
-            style={{ background: backendError ? "var(--danger)" : "var(--accent-3)" }}
-          />
-          {backendError ? "Backend error" : `Scanned ${date}`}
-        </span>
-      </div>
+          <span className="inline-block h-2 w-2 rounded-full" style={{ background: "var(--danger)" }} />
+          Backend error: {backendError}
+        </div>
+      ) : null}
 
       {/* ───── HERO BENTO ─────
           Two columns at md+: headline on the left (full height), and a

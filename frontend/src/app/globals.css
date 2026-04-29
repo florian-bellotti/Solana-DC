@@ -1,18 +1,13 @@
 @import "tailwindcss";
 
 /* ---------------------------------------------------------------------------
- * Theme tokens
- *
- * Four deep-dive designs, each with a dedicated shell. Components consume
- * tokens via `var(--token)`. Active theme is selected by setting
- * `data-theme="<slug>"` on <html>.
+ * Design tokens — the dashboard ships a single look ("Bento"): warm-cream
+ * background, bright yellow / cobalt / mint accents, sharp-cornered bento
+ * cells, bold black sans typography. Components consume the palette via
+ * `var(--token)` so isolated tweaks stay one-line.
  * --------------------------------------------------------------------------- */
 
-:root,
-[data-theme="grid-modular"] {
-  /* Bento — Linea-inspired digital geometry: bright yellow + cobalt blue + mint
-   * on warm cream, dot textures, sharp-cornered rectangular bento with very
-   * bold black sans typography. */
+:root {
   --bg: #fffbeb;
   --bg-elevated: #ffffff;
   --bg-overlay: #ffffffee;
@@ -44,100 +39,8 @@
   --radius-pill: 9999px;
   --shadow-sm: 0 1px 0 #f0e6c8;
   --shadow-lg: 0 16px 32px -12px rgba(10, 10, 10, 0.12);
-  --glow: none;
   --letter-spacing-display: -0.045em;
   --display-weight: 800;
-  --display-transform: none;
-  --hero-gradient: none;
-}
-
-[data-theme="solana"] {
-  /* Solana brand — exactly the Hyper Pop layout but recoloured with the
-   * Foundation's canonical brand pair: purple #9945FF + mint #14F195, with
-   * ink black for graphic contrast on a clean white field. */
-  --bg: #ffffff;
-  --bg-elevated: #ffffff;
-  --bg-overlay: #ffffffee;
-  --fg: #0a0a0a;
-  --fg-muted: #404040;
-  --fg-subtle: #737373;
-  --border: #f3e6ff;
-  --border-strong: #0a0a0a;
-  --accent: #9945ff;       /* Solana purple */
-  --accent-2: #14f195;     /* Solana mint */
-  --accent-3: #dc1fff;     /* magenta middle of the brand gradient */
-  --accent-fg: #ffffff;
-  --danger: #dc2626;
-  --warn: #f59e0b;
-  --confidence-datacenter: #14f195;
-  --confidence-city: #9945ff;
-  --confidence-country: #dc1fff;
-  --confidence-unknown: #a3a3a3;
-  --map-water: #ffffff;
-  --map-land: #f7f0ff;
-  --map-stroke: #0a0a0a;
-  --font-display: var(--font-geist-sans);
-  --font-body: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
-  --radius: 20px;
-  --radius-lg: 28px;
-  --radius-pill: 9999px;
-  --shadow-sm: 4px 4px 0 #14f195;
-  --shadow-lg: 12px 12px 0 #9945ff;
-  --glow: 0 0 32px rgba(153, 69, 255, 0.5);
-  --letter-spacing-display: -0.05em;
-  --display-weight: 800;
-  --display-transform: none;
-  --hero-gradient: linear-gradient(135deg, #ffffff 0%, #f3e6ff 50%, #d8fff0 100%);
-}
-
-[data-theme="hyper-pop"] {
-  /* Brat Lime — saturated lime green is the dominant brand, butter yellow is
-   * secondary, deep ink black is graphic contrast, on a butter-tinted cream
-   * background. No pink, no cyan: this palette is fully green-led. */
-  --bg: #fefce8;
-  --bg-elevated: #ffffff;
-  --bg-overlay: #fefce8ee;
-  --fg: #0a0a0a;
-  --fg-muted: #404040;
-  --fg-subtle: #737373;
-  --border: #d9f99d;
-  --border-strong: #0a0a0a;
-  --accent: #84cc16;       /* saturated lime — dominant */
-  --accent-2: #fde047;     /* butter yellow — secondary */
-  --accent-3: #1e3a8a;     /* deep ink blue — rarely used */
-  --accent-fg: #0a0a0a;
-  --danger: #dc2626;
-  --warn: #f59e0b;
-  --confidence-datacenter: #84cc16;
-  --confidence-city: #1e3a8a;
-  --confidence-country: #fde047;
-  --confidence-unknown: #a3a3a3;
-  --map-water: #fefce8;
-  --map-land: #ecfccb;
-  --map-stroke: #0a0a0a;
-  --font-display: var(--font-geist-sans);
-  --font-body: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
-  --radius: 20px;
-  --radius-lg: 28px;
-  --radius-pill: 9999px;
-  --shadow-sm: 4px 4px 0 #fde047;
-  --shadow-lg: 12px 12px 0 #84cc16;
-  --glow: 0 0 32px rgba(132, 204, 22, 0.5);
-  --letter-spacing-display: -0.05em;
-  --display-weight: 800;
-  --display-transform: none;
-  --hero-gradient: linear-gradient(135deg, #fefce8 0%, #ecfccb 60%, #fef9c3 100%);
-}
-
-/* ---------------------------------------------------------------------------
- * Keyframes used by decorations and per-theme effects.
- * --------------------------------------------------------------------------- */
-
-@keyframes vm-mascot-bob {
-  0%, 100% { transform: translateY(0) rotate(-3deg); }
-  50%      { transform: translateY(-8px) rotate(3deg); }
 }
 
 @keyframes vm-pulse-ring {
@@ -145,19 +48,10 @@
   100% { r: 18; opacity: 0; }
 }
 
-@keyframes vm-marquee {
-  0%   { transform: translateX(0); }
-  100% { transform: translateX(-50%); }
-}
-
 @keyframes vm-radius-pulse {
   0%, 100% { opacity: 0.35; }
   50%      { opacity: 0.6; }
 }
-
-/* ---------------------------------------------------------------------------
- * Base body styles driven by tokens.
- * --------------------------------------------------------------------------- */
 
 html, body {
   background: var(--bg);
@@ -165,30 +59,8 @@ html, body {
   font-family: var(--font-body);
 }
 
-[data-theme="hyper-pop"] body,
-[data-theme="solana"] body {
-  background-attachment: fixed;
-  background-image: var(--hero-gradient);
-}
-
-[data-theme="solana"] body {
-  background-image:
-    radial-gradient(900px circle at 5% 0%, rgba(153, 69, 255, 0.16), transparent 55%),
-    radial-gradient(900px circle at 95% 100%, rgba(20, 241, 149, 0.18), transparent 55%),
-    radial-gradient(700px circle at 80% 30%, rgba(220, 31, 255, 0.10), transparent 55%),
-    var(--hero-gradient);
-}
-
-[data-theme="hyper-pop"] body {
-  background-image:
-    radial-gradient(800px circle at 10% 10%, rgba(132, 204, 22, 0.22), transparent 60%),
-    radial-gradient(800px circle at 90% 90%, rgba(253, 224, 71, 0.22), transparent 60%),
-    var(--hero-gradient);
-}
-
 .vm-display {
   font-family: var(--font-display);
   font-weight: var(--display-weight);
   letter-spacing: var(--letter-spacing-display);
-  text-transform: var(--display-transform);
 }

@@ -10,8 +10,6 @@ import type { Feature, FeatureCollection, Geometry } from "geojson";
 
 import worldTopology from "world-atlas/countries-110m.json";
 
-import { useTheme } from "@/lib/theme-context";
-import type { MarkerStyle } from "@/lib/themes";
 import type { ConfidenceTier, StoredValidator } from "@/lib/types";
 import { DEFAULT_BANDS_KM } from "@/lib/stats";
 
@@ -125,7 +123,6 @@ export function WorldMap({
   candidate,
   onCandidateChange,
 }: WorldMapProps) {
-  const { theme } = useTheme();
   const svgRef = useRef<SVGSVGElement | null>(null);
   const zoomRef = useRef<ZoomBehavior<SVGSVGElement, unknown> | null>(null);
   const [transform, setTransform] = useState<ZoomTransform>(zoomIdentity);
@@ -306,7 +303,6 @@ export function WorldMap({
                 cy={py}
                 r={r}
                 tier={m.tier}
-                style={theme.markerStyle}
                 selected={isSelected}
                 pubkey={m.pubkey}
                 stakeShare={m.stakeShare}
@@ -463,7 +459,6 @@ interface MarkerProps {
   cy: number;
   r: number;
   tier: ConfidenceTier;
-  style: MarkerStyle;
   selected: boolean;
   pubkey: string;
   stakeShare: number;
@@ -471,7 +466,7 @@ interface MarkerProps {
   onPick: () => void;
 }
 
-function Marker({ cx, cy, r, tier, style, selected, pubkey, stakeShare, validator, onPick }: MarkerProps) {
+function Marker({ cx, cy, r, tier, selected, pubkey, stakeShare, validator, onPick }: MarkerProps) {
   const fill = TIER_VAR[tier];
   const place =
     validator.location.datacenter?.name ??
@@ -486,44 +481,14 @@ function Marker({ cx, cy, r, tier, style, selected, pubkey, stakeShare, validato
     onPick();
   };
 
-  if (style === "star") {
-    const pts = starPoints(cx, cy, r * 1.4, r * 0.7, 5);
-    return (
-      <g onClick={handler} style={{ cursor: "pointer" }}>
-        <polygon points={pts} fill={fill} stroke={stroke} strokeWidth={strokeWidth} opacity={0.95} />
-        <title>{titleText}</title>
-      </g>
-    );
-  }
-
-  if (style === "circle-fill") {
-    return (
-      <g onClick={handler} style={{ cursor: "pointer" }}>
-        {/* soft halo */}
-        <circle cx={cx} cy={cy} r={r * 1.9} fill={fill} fillOpacity={0.15} />
-        {/* solid disc */}
-        <circle cx={cx} cy={cy} r={r} fill={fill} stroke={stroke} strokeWidth={strokeWidth} />
-        <title>{titleText}</title>
-      </g>
-    );
-  }
-
-  // fallback (shouldn't happen with the active themes)
   return (
     <g onClick={handler} style={{ cursor: "pointer" }}>
-      <circle cx={cx} cy={cy} r={r} fill={fill} stroke={stroke} strokeWidth={strokeWidth} fillOpacity={0.92} />
+      {/* soft halo */}
+      <circle cx={cx} cy={cy} r={r * 1.9} fill={fill} fillOpacity={0.15} />
+      {/* solid disc */}
+      <circle cx={cx} cy={cy} r={r} fill={fill} stroke={stroke} strokeWidth={strokeWidth} />
       <title>{titleText}</title>
     </g>
   );
 }
 
-function starPoints(cx: number, cy: number, outer: number, inner: number, points: number): string {
-  const step = Math.PI / points;
-  const out: string[] = [];
-  for (let i = 0; i < points * 2; i++) {
-    const r = i % 2 === 0 ? outer : inner;
-    const a = i * step - Math.PI / 2;
-    out.push(`${cx + Math.cos(a) * r},${cy + Math.sin(a) * r}`);
-  }
-  return out.join(" ");
-}

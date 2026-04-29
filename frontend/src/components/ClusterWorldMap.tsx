@@ -11,8 +11,6 @@ import type { Feature, FeatureCollection, Geometry } from "geojson";
 
 import worldTopology from "world-atlas/countries-50m.json";
 
-import { useTheme } from "@/lib/theme-context";
-import type { MarkerStyle } from "@/lib/themes";
 import type { ConfidenceTier, StoredValidator } from "@/lib/types";
 import { DEFAULT_BANDS_KM, formatNumber, formatPct } from "@/lib/stats";
 import { CITY_LABELS, type CityLabel } from "@/lib/cities";
@@ -246,16 +244,18 @@ function shouldBeeswarm(c: Cluster, k: number): boolean {
 
 // ─── Sizing ─────────────────────────────────────────────────────────────────
 
-// Donut outer diameter. Smaller cap (52) so the world view feels less heavy;
-// some adjacent overlap is fine with the soft halo style and gives the map a
-// more organic feel.
-const MAX_DONUT = 52;
-const MIN_DONUT = 24;
+// Donut outer diameter. Wide range (~3× ratio) so size carries information:
+// the heaviest cluster looks ~3× bigger than the smallest, and switching
+// metrics actually changes the visual hierarchy (mid-tier clusters move).
+const MIN_DONUT = 18;
+const MAX_DONUT = 72;
 function donutSize(cluster: Cluster, metric: ClusterMetric): number {
   if (metric === "count") {
-    return Math.min(MAX_DONUT, MIN_DONUT + Math.log2(Math.max(2, cluster.count)) * 4.5);
+    // 2 → 25, 10 → 41, 50 → 57, 200 → 71, 500+ → 72
+    return Math.min(MAX_DONUT, MIN_DONUT + Math.log2(Math.max(2, cluster.count)) * 7);
   }
-  return Math.min(MAX_DONUT, MIN_DONUT + Math.sqrt(Math.max(cluster.stakeShare, 0)) * 65);
+  // 0.05% → 19, 1% → 26, 10% → 43, 30% → 62, 57%+ → 72
+  return Math.min(MAX_DONUT, MIN_DONUT + Math.sqrt(Math.max(cluster.stakeShare, 0)) * 80);
 }
 
 function metricLabel(cluster: Cluster, metric: ClusterMetric): string {
@@ -263,7 +263,14 @@ function metricLabel(cluster: Cluster, metric: ClusterMetric): string {
     if (cluster.count >= 1000) return `${(cluster.count / 1000).toFixed(1)}k`;
     return String(cluster.count);
   }
-  return formatPct(cluster.stakeShare);
+  // Adaptive precision so the label fits the donut centre cleanly:
+  //   ≥ 10% → "57%"   (no decimals)
+  //   ≥ 1%  → "5.0%"  (1 decimal)
+  //   < 1%  → "0.4%"  (1 decimal)
+  const pct = cluster.stakeShare * 100;
+  if (pct >= 10) return `${Math.round(pct)}%`;
+  if (pct >= 1) return `${pct.toFixed(1)}%`;
+  return `${pct.toFixed(2)}%`;
 }
 
 // ─── Component ───────────────────────────────────────────────────────────────
@@ -283,7 +290,6 @@ export function ClusterWorldMap({
   candidate,
   onCandidateChange,
 }: ClusterWorldMapProps) {
-  const { theme } = useTheme();
   const svgRef = useRef<SVGSVGElement | null>(null);
   const zoomRef = useRef<ZoomBehavior<SVGSVGElement, unknown> | null>(null);
   const [transform, setTransform] = useState<ZoomTransform>(zoomIdentity);
@@ -379,10 +385,16 @@ export function ClusterWorldMap({
     onCandidateChange({ lat: lonLat[1], lon: lonLat[0] });
   }
 
-  const clusters = useMemo(
-    () => buildClusters(markers, transform),
-    [markers, transform]
-  );
+  const clusters = useMemo(() => {
+    const all = buildClusters(markers, transform);
+    // Render heaviest clusters last so they paint on top of any neighbours
+    // — prevents a small donut from clipping the label of a bigger one.
+    all.sort((a, b) => {
+      if (metric === "count") return a.count - b.count;
+      return a.stakeShare - b.stakeShare;
+    });
+    return all;
+  }, [markers, transform, metric]);
 
   const candidateScreen = (() => {
     if (!candidate) return null;
@@ -516,7 +528,6 @@ export function ClusterWorldMap({
                   cy={c.cy}
                   r={r}
                   tier={m.tier}
-                  style={theme.markerStyle}
                   selected={selectedPubkey === m.pubkey}
                   pubkey={m.pubkey}
                   stakeShare={m.stakeShare}
@@ -839,7 +850,6 @@ interface SingletonProps {
   cy: number;
   r: number;
   tier: ConfidenceTier;
-  style: MarkerStyle;
   selected: boolean;
   pubkey: string;
   stakeShare: number;
@@ -847,18 +857,7 @@ interface SingletonProps {
   onPick: () => void;
 }
 
-function Singleton({
-  cx,
-  cy,
-  r,
-  tier,
-  style,
-  selected,
-  pubkey,
-  stakeShare,
-  validator,
-  onPick,
-}: SingletonProps) {
+function Singleton({ cx, cy, r, tier, selected, pubkey, stakeShare, validator, onPick }: SingletonProps) {
   const fill = TIER_VAR[tier];
   const place =
     validator.location.datacenter?.name ??
@@ -873,17 +872,6 @@ function Singleton({
     onPick();
   };
 
-  if (style === "star") {
-    const pts = starPoints(cx, cy, r * 1.4, r * 0.7, 5);
-    return (
-      <g onClick={handler} style={{ cursor: "pointer" }}>
-        <polygon points={pts} fill={fill} stroke={stroke} strokeWidth={strokeWidth} opacity={0.95} />
-        <title>{titleText}</title>
-      </g>
-    );
-  }
-
-  // circle-fill — Bento default
   return (
     <g onClick={handler} style={{ cursor: "pointer" }}>
       <circle cx={cx} cy={cy} r={r * 1.9} fill={fill} fillOpacity={0.15} />
@@ -891,17 +879,6 @@ function Singleton({
       <title>{titleText}</title>
     </g>
   );
-}
-
-function starPoints(cx: number, cy: number, outer: number, inner: number, points: number): string {
-  const step = Math.PI / points;
-  const out: string[] = [];
-  for (let i = 0; i < points * 2; i++) {
-    const r = i % 2 === 0 ? outer : inner;
-    const a = i * step - Math.PI / 2;
-    out.push(`${cx + Math.cos(a) * r},${cy + Math.sin(a) * r}`);
-  }
-  return out.join(" ");
 }
 
 function ZoomBtn({

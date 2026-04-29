@@ -2,12 +2,9 @@
 
 import { useMemo, useState } from "react";
 
-import { ThemeSwitcher } from "./ThemeSwitcher";
 import { ValidatorDetail } from "./ValidatorDetail";
 import { GridModularShell } from "./shells/GridModularShell";
-import { HyperPopShell } from "./shells/HyperPopShell";
 import type { ColocationAnalysis, ColocationCandidate, ShellProps } from "./shells/types";
-import { useTheme } from "@/lib/theme-context";
 import { colocationCoverage, computeStats, nearestValidators } from "@/lib/stats";
 import type { ConfidenceTier, CountryCount, ProviderStake, ScanRun, StoredValidator } from "@/lib/types";
 
@@ -22,8 +19,12 @@ interface DesignShellProps {
   filters: { country?: string; tier?: ConfidenceTier };
 }
 
+/**
+ * Top-level page shell. Holds the two pieces of cross-cutting state — the
+ * currently selected validator (drawer) and the candidate deployment pin —
+ * and threads them into the single `GridModularShell` (Bento) layout.
+ */
 export function DesignShell(props: DesignShellProps) {
-  const { theme } = useTheme();
   const [selected, setSelected] = useState<StoredValidator | null>(null);
   const [candidate, setCandidate] = useState<ColocationCandidate | null>(null);
 
@@ -48,13 +49,9 @@ export function DesignShell(props: DesignShellProps) {
     selectedPubkey: selected?.pubkey ?? null,
   };
 
-  const Shell =
-    theme.slug === "hyper-pop" || theme.slug === "solana" ? HyperPopShell : GridModularShell;
-
   return (
     <div className="relative flex min-h-screen flex-col">
-      <ThemeSwitcher />
-      <Shell {...shellProps} />
+      <GridModularShell {...shellProps} />
       <ValidatorDetail
         validator={selected}
         onClose={() => setSelected(null)}
