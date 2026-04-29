@@ -508,7 +508,8 @@ async fn run_ripe_disambiguate(config: &Configuration, database: &Database, limi
             continue;
         };
 
-        let result = match adaptive_locate(&client, &registry, ip, &config.ripe_atlas, remaining).await {
+        let prior = prior_location(&candidate);
+        let result = match adaptive_locate(&client, &registry, ip, &config.ripe_atlas, remaining, prior).await {
             Ok(r) => r,
             Err(e) => {
                 tracing::warn!(pubkey = %candidate.pubkey, error = %e, "adaptive_locate failed");
@@ -666,7 +667,8 @@ async fn run_globalping_disambiguate(
             continue;
         };
 
-        let result = match globalping_adaptive_locate(&client, &registry, ip, &config.globalping, remaining).await {
+        let prior = prior_location(&candidate);
+        let result = match globalping_adaptive_locate(&client, &registry, ip, &config.globalping, remaining, prior).await {
             Ok(r) => r,
             Err(e) => {
                 tracing::warn!(pubkey = %candidate.pubkey, error = %e, "globalping_adaptive_locate failed");
@@ -750,6 +752,15 @@ async fn run_globalping_disambiguate(
 /// back to gossip then RPC if TPU isn't set.
 fn pick_ip(v: &StoredValidator) -> Option<IpAddr> {
     v.tpu_ip.as_deref().or(v.gossip_ip.as_deref()).or(v.rpc_ip.as_deref()).and_then(|s| s.parse().ok())
+}
+
+/// Already-known coordinates from passive enrichment (GeoIP, ASN registrar
+/// country centroid, …). Used to seed pass 0 of adaptive narrowing on the
+/// continent the validator is already believed to live on, instead of
+/// burning the first pass on a globally-spread set that may miss it
+/// entirely.
+fn prior_location(v: &StoredValidator) -> Option<(f64, f64)> {
+    Some((v.location.latitude?, v.location.longitude?))
 }
 
 /// Active-ping signals are tied to a specific IP — by convention the TPU IP

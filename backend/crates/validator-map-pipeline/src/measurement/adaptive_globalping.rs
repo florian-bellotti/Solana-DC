@@ -7,7 +7,7 @@ use std::net::IpAddr;
 
 use validator_map_common::{Result, Signal};
 
-use super::adaptive::{AdaptiveResult, Pass, MAX_NARROW_RADIUS_KM};
+use super::adaptive::{select_pass0_probes, AdaptiveResult, Pass, MAX_NARROW_RADIUS_KM};
 use super::globalping::{GlobalpingClient, PingResult};
 use super::probes::{Anchor, AnchorRegistry};
 use crate::GlobalpingConfig;
@@ -22,6 +22,7 @@ pub async fn globalping_adaptive_locate(
     target: IpAddr,
     config: &GlobalpingConfig,
     probe_budget: u64,
+    prior_location: Option<(f64, f64)>,
 ) -> Result<AdaptiveResult> {
     let mut passes: Vec<Pass> = Vec::new();
     let mut probes_used: u64 = 0;
@@ -31,7 +32,7 @@ pub async fn globalping_adaptive_locate(
 
     for pass_idx in 0..config.max_passes {
         let probes: Vec<Anchor> = if pass_idx == 0 {
-            registry.select_diverse(config.probes_per_pass).into_iter().cloned().collect()
+            select_pass0_probes(registry, prior_location, config.probes_per_pass)
         } else {
             let Some((lat, lon)) = center else { break };
             let Some(rtt) = best_rtt_so_far else { break };
