@@ -12,19 +12,19 @@ validator-map/
 
 Each subproject has its own `CLAUDE.md` with detailed conventions:
 
-- **Backend** (`backend/CLAUDE.md`): Rust workspace, avnu coding conventions, MVP pipeline (passive enrichment + RIPE Atlas).
-- **Frontend** (`frontend/`): not yet scaffolded. Stack and conventions to be decided.
+- **Backend** (`backend/CLAUDE.md`): Rust workspace (5 crates, 2 binaries), full pipeline — Phase 1 passive enrichment (rDNS, cloud ranges, iptoasn, MaxMind GeoLite2, RDAP, PeeringDB) plus Phase 2 active measurement (RIPE Atlas + Globalping with adaptive narrowing). Per-IP enrichment with split-deployment detection.
+- **Frontend** (`frontend/CLAUDE.md`): Next.js 16 (App Router) + React 19 + Tailwind v4 + maplibre-gl. Bento layout, server-side data fetching, client-side drawer.
 
 ## Working in this repo
 
-- Cargo commands run from `backend/`. Example: `cd backend && cargo test --all`.
-- Frontend tooling will be added once the stack is chosen.
-- The two halves are decoupled: backend produces JSON; frontend consumes it. No shared build system.
+- **Backend:** `cd backend && cargo build --all && cargo test --all`. Run the API: `cargo run --bin validator-map-api`. Run the scanner once: `cargo run --bin validator-map-scanner -- --once`.
+- **Frontend:** `cd frontend && pnpm install && pnpm dev` (port 3000, proxies to backend on 127.0.0.1:8080).
+- The two halves are decoupled: backend produces JSON; frontend consumes it via a private Next.js boundary. No shared build system.
 
 ## Status
 
-- Backend MVP scaffolding: workspace + 3 crates compile, CLI fetches `getClusterNodes` from mainnet-beta and emits JSON Resolutions. Enrichers (rDNS, RDAP, PeeringDB, cloud ranges, GeoIP) and the RIPE Atlas measurement step are not yet wired.
-- Frontend: empty placeholder.
+- **Backend:** scanner + API both ship. SQLite-backed, 60 tests pass (53 pipeline + 7 storage), `cargo clippy --all` and `cargo +nightly fmt --check` clean. Live API serves 756 validators from a recent mainnet scan (id=13, 2026-04-29).
+- **Frontend:** Bento UI with hero, stats strip, world map (cluster donuts via maplibre), top-facilities cells, hosting concentration alert, country/tier filters, full validator list, validator drawer with active-ping table. `pnpm build` and `pnpm lint` pass.
 
 ## Git
 

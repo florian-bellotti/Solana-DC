@@ -2,7 +2,49 @@
 
 Web UI consuming the JSON Resolutions emitted by `backend/`. Renders Solana mainnet validators on a map at datacenter granularity so HFT teams can pick a co-location facility.
 
-> The frontend is **not yet scaffolded**. Stack is reserved for Next.js (App Router) + TypeScript + Tailwind. Adjust this doc once `pnpm create next-app` runs.
+## Quick start
+
+```bash
+pnpm install
+pnpm dev          # http://localhost:3000 — proxies to the backend on 127.0.0.1:8080
+pnpm build
+pnpm lint
+```
+
+Set `BACKEND_URL` (default `http://127.0.0.1:8080`) and `BACKEND_REVALIDATE_SECONDS` (default `300`) in `.env.local` to point at a different backend.
+
+## Stack
+
+- **Next.js 16** App Router (`src/app/`) — `force-dynamic` on the index page so server-side filters re-fetch.
+- **React 19** + TypeScript.
+- **Tailwind v4** + custom CSS variables (palette + design tokens) in `src/app/globals.css`.
+- **maplibre-gl** for the world map (light positron OpenFreeMap tiles), **d3-zoom** + **d3-geo** legacy fallback in `WorldMap.tsx`.
+- **server-only** boundary for the backend client (`src/lib/api.ts`).
+
+## Architecture
+
+- `src/app/page.tsx` — server component, parses `?country=` / `?tier=` from `searchParams`, fetches list / countries / providers / latest scan in parallel, hands to the client shell.
+- `src/app/api/validators/[pubkey]/route.ts` — Next route handler proxying the backend's single-validator endpoint with `cache: "no-store"` so the drawer always shows fresh active-ping signals.
+- `src/components/DesignShell.tsx` — top-level client shell, owns the selected-validator drawer + colocation candidate state, renders `GridModularShell` (Bento layout) and `ValidatorDetail` (drawer).
+- `src/components/shells/GridModularShell.tsx` — the Bento page: hero, stats strip, world map, coverage bands (when a candidate pin is dropped), top facilities, hosting concentration, filters + full list.
+- `src/components/Filters.tsx` — country + tier dropdowns, pushes `?country=` / `?tier=` via `router.push`. The list re-runs server-side.
+- `src/components/ClusterWorldMap.tsx` — maplibre cluster donuts (current map). `WorldMap.tsx` is the d3 fallback.
+- `src/components/ValidatorDetail.tsx` — drawer; lazily fetches the full record (with `signals` audit + active-ping table).
+- `src/lib/api.ts` — the only place that talks to the backend. Normalizes `stake_lamports` from string → number at the boundary.
+- `src/lib/stats.ts` — colocation-band math, datacenter / city rollups, formatters.
+
+## Patterns
+
+- **Server-side fetch on initial render**, client-side fetch (`/api/validators/[pubkey]`) on drawer open. The list endpoint deliberately strips `signals`; the drawer fills them in.
+- **stake_lamports always crosses the wire as a string** (top mainnet validators exceed JS `Number.MAX_SAFE_INTEGER`). Convert to `number` once in `api.ts::normalizeValidator`. Downstream code keeps using `number`.
+- **Filter state lives in the URL**, not React state — `Filters.tsx` updates `searchParams`, the server component re-runs.
+- **Confidence colour tiers** live as CSS variables (`--confidence-{datacenter,city,country,unknown}`); both `ConfidenceBadge.tsx` and the map markers reference them.
+
+## Don't do
+
+- Don't import `src/lib/api.ts` from a client component — it's `server-only`. Use the route handler instead.
+- Don't pass the raw backend URL to a client — proxy through Next.
+- Don't reach for `useState` to track filter state — push it through the URL so server-side data loading stays consistent.
 
 ## Working in this folder
 
@@ -83,10 +125,14 @@ Pin the ones you use most: `/impeccable pin audit` exposes `/audit` as a top-lev
 
 ## Files in this folder
 
-- `.claude/settings.json` — enables `context7` + `impeccable` plugins and the `chrome-devtools` MCP server for this project. Permissions allow the standard pnpm dev loop without prompts.
-- `.mcp.json` — project-scoped declaration of the `chrome-devtools` MCP server (mirrors the user-level one so the project is self-contained).
+- `package.json`, `pnpm-lock.yaml`, `tsconfig.json`, `next.config.ts`, `eslint.config.mjs`, `postcss.config.mjs` — toolchain.
+- `src/app/` — App Router pages + API route handlers + global styles.
+- `src/components/` — UI: `DesignShell`, `shells/GridModularShell`, `ClusterWorldMap`, `Filters`, `ValidatorDetail`, `ConfidenceBadge`. `WorldMap.tsx` is the d3 fallback (kept until the maplibre version is fully proven).
+- `src/lib/` — `api.ts` (server-only backend client), `types.ts` (mirror of backend domain), `stats.ts` (rollups + formatters), `cities.ts` (city → coords lookup).
+- `.claude/settings.json` — enables `context7` + `impeccable` plugins and the `chrome-devtools` MCP server.
+- `.mcp.json` — project-scoped declaration of the `chrome-devtools` MCP server.
 - `CLAUDE.md` — this file.
 
-## Status
+## Known issues
 
-Empty placeholder. Next step: scaffold with `pnpm create next-app@latest . --ts --app --tailwind --eslint`, then update the "Working in this folder" section with concrete commands and the data-loading strategy for the backend JSON.
+- `WorldMap.tsx` (d3) is currently unused — keep until the maplibre cluster map (`ClusterWorldMap.tsx`) is locked in, or remove and update this doc.

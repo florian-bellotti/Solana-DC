@@ -221,14 +221,14 @@ The 6 cases above are covered by unit tests (`pipeline::resolver::tests::resolve
 
 ```bash
 cargo build
-cargo test --all                         # 20 unit + 7 storage integration tests
+cargo test --all                         # 53 pipeline + 7 storage integration tests
 cargo +nightly fmt
 cargo clippy --all
 ```
 
 Tests live in:
-- `validator-map-pipeline` — resolver scoring, hostname pattern detection, JSON-RPC parse helpers (20 unit tests).
-- `validator-map-storage/tests/storage_integration.rs` — `upsert`/`list`/`count`/`countries`/`delete_stale_since`/`scan_runs` round-trips against a real SQLite, plus a regression test asserting `stake_lamports` serializes as a JSON string.
+- `validator-map-pipeline` — resolver scoring (incl. active-ping override / weighted centroid / split-deployment), hostname pattern detection, JSON-RPC parse helpers, adaptive-narrowing helpers (53 unit tests).
+- `validator-map-storage/tests/storage_integration.rs` — `upsert`/`list`/`count`/`countries`/`delete_stale_since`/`scan_runs` round-trips against a real SQLite, plus a regression test asserting `stake_lamports` serializes as a JSON string (7 integration tests).
 
 CLI usage already shown under *Scanner*.
 

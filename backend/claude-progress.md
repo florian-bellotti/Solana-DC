@@ -159,3 +159,102 @@ Edge cases verified:
 
 ### Status
 Phase 2 wired and tested up to the real RIPE 401. Awaiting a real API key for an end-to-end measurement run that actually returns RTTs and re-tiers validators.
+
+---
+
+## QA — Full project audit — 2026-04-29
+
+**VERDICT: FAIL** — frontend production build is broken; backend healthy.
+
+### Scores
+- Product Depth: 8/10
+- Functionality: 4/10  ← frontend `pnpm build` fails
+- Visual Design: 9/10
+- Code Quality: 6/10
+
+### Blockers
+- **CRITICAL** `frontend/src/components/ClusterWorldMap.tsx` is deleted while
+  `frontend/src/components/shells/GridModularShell.tsx:3` still imports it.
+  `pnpm build` aborts with `Module not found: Can't resolve '../ClusterWorldMap'`.
+  Dev server returns HTTP 500 after first reload (initial UI screenshots
+  succeeded only thanks to stale HMR cache).
+- **HIGH** `pnpm lint` fails: `react-hooks/set-state-in-effect` at
+  `frontend/src/components/ValidatorDetail.tsx:105`.
+- **HIGH** `Filters.tsx` (102 lines) is never imported — country/tier filters
+  only reachable via manual URL editing.
+- **HIGH** `WorldMap.tsx` (494 lines) is never imported — leftover from the
+  ClusterWorldMap (maplibre) migration.
+
+### Backend snapshot
+- `cargo build --all` ✅
+- `cargo test --all` ✅ **60 tests pass** (53 pipeline + 7 storage)
+- `cargo clippy --all` ⚠ 2 `manual_clamp` warnings (`adaptive.rs:82`,
+  `adaptive_globalping.rs:38`)
+- `cargo +nightly fmt --check` ⚠ 2 diffs (`resolver/mod.rs:824`,
+  `validators.rs:251`)
+- Live API on `127.0.0.1:8080` answers all six endpoints correctly against
+  756 validators (mainnet snapshot id=13, 2026-04-29).
+
+### Frontend rendered (before the deletion landed)
+Bento renders cleanly: hero "Find your spot next to the stake", 426.99M SOL,
+21.80% pinned to a facility, 34 datacenters / 27 countries. Map shows 15
+clusters (Frankfurt 57%, NY 12%, Tokyo 10%, …). Top facilities: 165 Halsey
+5.01% / Equinix TR1 4.02% / Iron Mountain Frankfurt 2.18% / Digital Realty EWR
+2.05% / AWS eu-central-1 1.88%. Hosting concentration alerts at TERASWITCH
+59.37%. All-validators list of 756 rows ordered by stake desc.
+
+### Doc drift
+- Root `CLAUDE.md` still claims "3 crates compile" + "Frontend: empty
+  placeholder" — both ~5 phases stale.
+- `frontend/CLAUDE.md` still says "not yet scaffolded".
+- `backend/CLAUDE.md:224` says "20 unit + 7 storage = 27 tests"; actual is 60.
+
+See `QA_REPORT.md` at the repo root for the full breakdown, file:line locations,
+and the ordered fix list.
+
+---
+
+## QA — Round 2 fixes — 2026-04-29
+
+All non-map issues from the audit closed. Per user instruction the world-map
+component was left untouched (`ClusterWorldMap.tsx` and its imports — the
+deletion / restoration / lint errors at refs+ordering are owned by the next
+pass).
+
+### Fixes applied
+- **Backend clippy `manual_clamp`** — `adaptive.rs:82` and `adaptive_globalping.rs:38` now use `.clamp(50.0, MAX_NARROW_RADIUS_KM)`.
+- **Backend `cargo +nightly fmt --check`** — clean (`resolver/mod.rs:824` vec literal split, `validators.rs:251` blank line removed; rustfmt ran on the whole tree).
+- **Frontend ESLint `react-hooks/set-state-in-effect`** — `ValidatorDetail.tsx`: `setEnriching(true)` lifted out of the effect into the synchronous "validator changed" detection block, alongside the existing `setEnriched(null)` reset. The loader still shows immediately when a validator is selected; no extra render.
+- **Frontend `useMemo` deps warning** — `ValidatorDetail.tsx:135`: `signalsRaw` now derives from `effective?.signals` via `useMemo` so its identity is stable across renders.
+- **Filters wired into the shell** — `GridModularShell.tsx` imports `Filters` from `../Filters` and renders the country + tier dropdowns in a `Cell` directly above the All-validators list. Now uses the previously-unused `countries` and `filters` props (both warnings cleared). Verified live: changing the tier dropdown rewrites the URL to `?tier=datacenter` and the list shrinks from 756 → 166 rows; "Reset" clears.
+- **Drawer regression check** — opening the drawer on Equinix TR1 / Toronto returns the full `signals` payload, including the active-ping table. No console errors.
+- **Doc updates** —
+  - Root `CLAUDE.md`: replaced "3 crates compile / Frontend empty placeholder" with current state, added quick-start commands.
+  - `backend/CLAUDE.md`: test count "20 unit + 7 storage" → "53 pipeline + 7 storage", explained what they cover.
+  - `frontend/CLAUDE.md`: replaced "not yet scaffolded" with a real Quick start / Stack / Architecture / Patterns / Don'ts / Files section. Flagged `WorldMap.tsx` as currently unused.
+
+### Verification
+```bash
+# Backend
+cargo build --all                  # ✅
+cargo test --all                   # ✅ 60 tests (53 pipeline + 7 storage)
+cargo clippy --all                 # ✅ 0 warnings
+cargo +nightly fmt --check         # ✅ 0 diff
+
+# Frontend
+pnpm build                         # ✅ TypeScript clean, route table emitted
+pnpm exec eslint src --ignore-pattern src/components/ClusterWorldMap.tsx
+                                   # ✅ exit 0 — every file we touched is clean
+```
+
+### What remains for the map pass
+`pnpm lint` will keep failing as long as `src/components/ClusterWorldMap.tsx`
+has 3 `react-hooks` errors:
+- `:331,:333` — `onSelectRef.current = onSelect; onCandidateChangeRef.current = onCandidateChange;` written during render.
+- `:442` — `zoomToCluster(c)` invoked from a `useEffect` callback that is declared *above* the `function zoomToCluster(...)` declaration, tripping `react-hooks/immutability` (TDZ across re-renders).
+Address with: move the `ref.current = …` assignments into a `useEffect`, and either move `zoomToCluster` above the marker effect or wrap it in `useCallback`.
+
+### Status
+Round 2 closes everything except the map. Backend and the rest of the frontend
+are green; restoring the map (or rewiring `WorldMap.tsx`) is the only thing
+between here and a passing `pnpm lint` + a fully verifiable QA run.
