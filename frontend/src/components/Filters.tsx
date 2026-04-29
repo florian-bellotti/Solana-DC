@@ -53,6 +53,7 @@ export function Filters({ countries, initial }: FiltersProps) {
           name="country"
           value={activeCountry}
           onChange={(e) => update("country", e.target.value)}
+          autoComplete="off"
           className="border px-3 py-1.5 text-sm"
           style={selectStyle}
         >
@@ -71,6 +72,7 @@ export function Filters({ countries, initial }: FiltersProps) {
           name="tier"
           value={activeTier}
           onChange={(e) => update("tier", e.target.value)}
+          autoComplete="off"
           className="border px-3 py-1.5 text-sm"
           style={selectStyle}
         >
