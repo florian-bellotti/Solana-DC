@@ -233,11 +233,8 @@ function donutSVG(cluster: Cluster, metric: ClusterMetric): string {
   const stroke = Math.max(7, size * 0.22);
   const r = half - stroke / 2;
   const c = 2 * Math.PI * r;
-  // Fill arc tracks the active metric's share — stake share when toggled to
-  // "stake", count share when toggled to "count". Same 1.5× boost in both
-  // cases so sub-percent clusters still register visually.
   const share = metric === "count" ? cluster.countShare : cluster.stakeShare;
-  const dash = c * Math.min(1, share * 1.5);
+  const dash = c * Math.min(1, Math.max(0, share));
   const fontSize = Math.max(11, size * 0.34);
   const tierColor = `var(--confidence-${cluster.dominantTier})`;
   const total = size * 1.4;
