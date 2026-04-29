@@ -25,7 +25,7 @@ For Rust coding conventions (workspace structure, Cargo.toml rules, error handli
 
 `validator-map-scanner disambiguate --backend {ripe-atlas|globalping}` runs 1–3 narrowing ping passes per candidate validator:
 
-- **Pass 1** picks `probes_per_pass` anchors spread globally (greedy farthest-point sampling).
+- **Pass 1** picks `probes_per_pass` anchors. When the validator already carries a passive-enrichment `(lat, lon)` (city tier from GeoIP, country centroid, …) the selection is biased to anchors within `PRIOR_INITIAL_RADIUS_KM` (3 000 km, ~one continent) of that prior. Falls back to a globally-diverse greedy farthest-point spread when no prior is set or the radius is empty of anchors. Without the prior bias, validators in under-anchored regions (Africa, parts of South America) would burn pass 1 on the wrong hemisphere.
 - **Pass 2 / 3** focus around the previous pass's closest probe. Search radius is derived from the best RTT (`rtt × 100 km/ms × narrow_safety_factor`, capped at 5 000 km — one continent span).
 - **Stop** when RTT < `min_rtt_to_stop_ms` (default 0.5 ms — already inside the same DC), or improvement between passes < 5 %, or no anchors left in the radius, or budget exhausted.
 
