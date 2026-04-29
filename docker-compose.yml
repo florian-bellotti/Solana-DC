@@ -5,12 +5,16 @@
 #   docker compose logs -f scanner-disambiguate   # watch progress
 #   docker compose down                           # stop without losing data (volumes persist)
 #
-# Persistent data lives in named volumes:
-#   - vmap_data  : the SQLite DB (data/)
-#   - vmap_cache : RDAP / PeeringDB / iptoasn / cloud-ranges / GeoIP mmdb (cache/)
+# Persistent data lives on the host, bind-mounted into the containers:
+#   - ./backend/data   : the SQLite DB
+#   - ./backend/cache  : RDAP / PeeringDB / iptoasn / cloud-ranges / GeoIP mmdb
+#
+# Permissions: containers run as UID 10001. Make sure the host directories
+# are writable by that UID, e.g. on first boot:
+#   sudo chown -R 10001:10001 backend/data backend/cache
 #
 # The Globalping API key is read from backend/.env (gitignored). Drop your
-# GeoLite2 *.mmdb files into the vmap_cache volume on first boot — see README.
+# GeoLite2 *.mmdb files into backend/cache/ — see README.
 
 services:
   # ---- HTTP API ----------------------------------------------------------------
@@ -27,8 +31,8 @@ services:
     ports:
       - "127.0.0.1:8090:8080"
     volumes:
-      - vmap_data:/app/data
-      - vmap_cache:/app/cache
+      - ./backend/data:/app/data
+      - ./backend/cache:/app/cache
     environment:
       - RUST_LOG=info,validator_map=info,sqlx=warn
     restart: unless-stopped
@@ -41,8 +45,8 @@ services:
     container_name: vmap-scanner
     command: ["validator-map-scanner"]
     volumes:
-      - vmap_data:/app/data
-      - vmap_cache:/app/cache
+      - ./backend/data:/app/data
+      - ./backend/cache:/app/cache
     environment:
       - RUST_LOG=info,validator_map=info,sqlx=warn
     restart: unless-stopped
@@ -68,8 +72,8 @@ services:
       - --throttle-secs
       - "12"
     volumes:
-      - vmap_data:/app/data
-      - vmap_cache:/app/cache
+      - ./backend/data:/app/data
+      - ./backend/cache:/app/cache
     env_file:
       - ./backend/.env
     environment:
@@ -94,7 +98,3 @@ services:
     depends_on:
       - api
     restart: unless-stopped
-
-volumes:
-  vmap_data:
-  vmap_cache:
