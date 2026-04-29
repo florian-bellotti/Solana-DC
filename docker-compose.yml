@@ -1,9 +1,10 @@
 # validator-map full stack.
 #
-#   docker compose up -d                          # everything (api + frontend + scheduled scanner)
-#   docker compose --profile disambiguate up -d   # adds the Globalping --all run
-#   docker compose logs -f scanner-disambiguate   # watch progress
-#   docker compose down                           # stop without losing data (volumes persist)
+#   docker compose up -d                                # everything (api + frontend + scheduled scanner)
+#   docker compose --profile disambiguate up -d         # adds the Globalping --all run
+#   docker compose --profile disambiguate-ripe up -d    # adds the RIPE Atlas --all run
+#   docker compose logs -f scanner-disambiguate         # watch progress (or -ripe variant)
+#   docker compose down                                 # stop without losing data (volumes persist)
 #
 # Persistent data lives on the host, bind-mounted into the containers:
 #   - ./backend/data   : the SQLite DB
@@ -13,8 +14,8 @@
 # are writable by that UID, e.g. on first boot:
 #   sudo chown -R 10001:10001 backend/data backend/cache
 #
-# The Globalping API key is read from backend/.env (gitignored). Drop your
-# GeoLite2 *.mmdb files into backend/cache/ — see README.
+# API keys (Globalping, RIPE Atlas) are read from backend/.env (gitignored).
+# Drop your GeoLite2 *.mmdb files into backend/cache/ — see README.
 
 services:
   # ---- HTTP API ----------------------------------------------------------------
@@ -81,6 +82,37 @@ services:
     # `on-failure` so it doesn't loop forever once the run completes
     # (exit 0). A SIGKILL or non-zero exit triggers a restart, which is the
     # resumability path: the new container's --all skips already-pinged rows.
+    restart: on-failure:50
+
+  # ---- One-shot RIPE Atlas disambiguate ----------------------------------------
+  # Same flow as scanner-disambiguate but uses the RIPE Atlas backend (different
+  # probe pool — ~1 200 anchors with stable IDs, billed in earned credits).
+  # Started only when --profile disambiguate-ripe is passed:
+  #   docker compose --profile disambiguate-ripe up -d scanner-disambiguate-ripe
+  # Requires APP_RIPE_ATLAS_API_KEY in backend/.env. `--all` is resumable and
+  # skips validators that already carry an ActivePingLatency signal — so a RIPE
+  # run after a completed Globalping run only targets the stragglers.
+  scanner-disambiguate-ripe:
+    build:
+      context: ./backend
+    image: validator-map-backend:latest
+    container_name: vmap-scanner-disambiguate-ripe
+    profiles: ["disambiguate-ripe"]
+    command:
+      - validator-map-scanner
+      - disambiguate
+      - --backend
+      - ripe-atlas
+      - --all
+      - --throttle-secs
+      - "12"
+    volumes:
+      - ./backend/data:/app/data
+      - ./backend/cache:/app/cache
+    env_file:
+      - ./backend/.env
+    environment:
+      - RUST_LOG=info,validator_map=info,sqlx=warn
     restart: on-failure:50
 
   # ---- Frontend (Next.js standalone) ------------------------------------------
