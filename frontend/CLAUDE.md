@@ -11,32 +11,33 @@ pnpm build
 pnpm lint
 ```
 
-Set `BACKEND_URL` (default `http://127.0.0.1:8080`) and `BACKEND_REVALIDATE_SECONDS` (default `300`) in `.env.local` to point at a different backend.
+Set `BACKEND_URL` (default `http://127.0.0.1:8080`) and `BACKEND_REVALIDATE_SECONDS` (default `300`) in `.env.local` to point at a different backend. In the Docker compose stack, the frontend container reaches the backend at `http://api:8080` over the internal network.
 
 ## Stack
 
 - **Next.js 16** App Router (`src/app/`) — `force-dynamic` on the index page so server-side filters re-fetch.
 - **React 19** + TypeScript.
 - **Tailwind v4** + custom CSS variables (palette + design tokens) in `src/app/globals.css`.
-- **maplibre-gl** for the world map (light positron OpenFreeMap tiles), **d3-zoom** + **d3-geo** legacy fallback in `WorldMap.tsx`.
+- **maplibre-gl** for the world map (light positron OpenFreeMap tiles).
 - **server-only** boundary for the backend client (`src/lib/api.ts`).
+- Built as a Next.js standalone bundle (`output: "standalone"` in `next.config.ts`) so the Docker image stays slim.
 
 ## Architecture
 
 - `src/app/page.tsx` — server component, parses `?country=` / `?tier=` from `searchParams`, fetches list / countries / providers / latest scan in parallel, hands to the client shell.
 - `src/app/api/validators/[pubkey]/route.ts` — Next route handler proxying the backend's single-validator endpoint with `cache: "no-store"` so the drawer always shows fresh active-ping signals.
 - `src/components/DesignShell.tsx` — top-level client shell, owns the selected-validator drawer + colocation candidate state, renders `GridModularShell` (Bento layout) and `ValidatorDetail` (drawer).
-- `src/components/shells/GridModularShell.tsx` — the Bento page: hero, stats strip, world map, coverage bands (when a candidate pin is dropped), top facilities, hosting concentration, filters + full list.
+- `src/components/shells/GridModularShell.tsx` — the Bento page: hero, stats strip, world map, coverage bands (when a candidate pin is dropped), top facilities, hosting concentration, filters + full list. Renders an explicit warning banner when the top hosting provider's stake share crosses 50 %.
 - `src/components/Filters.tsx` — country + tier dropdowns, pushes `?country=` / `?tier=` via `router.push`. The list re-runs server-side.
-- `src/components/ClusterWorldMap.tsx` — maplibre cluster donuts (current map). `WorldMap.tsx` is the d3 fallback.
+- `src/components/ClusterWorldMap.tsx` — maplibre cluster donuts.
 - `src/components/ValidatorDetail.tsx` — drawer; lazily fetches the full record (with `signals` audit + active-ping table).
-- `src/lib/api.ts` — the only place that talks to the backend. Normalizes `stake_lamports` from string → number at the boundary.
+- `src/lib/api.ts` — the only place that talks to the backend. Normalises `stake_lamports` from string → number at the boundary.
 - `src/lib/stats.ts` — colocation-band math, datacenter / city rollups, formatters.
 
 ## Patterns
 
 - **Server-side fetch on initial render**, client-side fetch (`/api/validators/[pubkey]`) on drawer open. The list endpoint deliberately strips `signals`; the drawer fills them in.
-- **stake_lamports always crosses the wire as a string** (top mainnet validators exceed JS `Number.MAX_SAFE_INTEGER`). Convert to `number` once in `api.ts::normalizeValidator`. Downstream code keeps using `number`.
+- **`stake_lamports` always crosses the wire as a string** (top mainnet validators exceed JS `Number.MAX_SAFE_INTEGER`). Convert to `number` once in `api.ts::normalizeValidator`. Downstream code keeps using `number`.
 - **Filter state lives in the URL**, not React state — `Filters.tsx` updates `searchParams`, the server component re-runs.
 - **Confidence colour tiers** live as CSS variables (`--confidence-{datacenter,city,country,unknown}`); both `ConfidenceBadge.tsx` and the map markers reference them.
 
@@ -50,36 +51,34 @@ Set `BACKEND_URL` (default `http://127.0.0.1:8080`) and `BACKEND_REVALIDATE_SECO
 
 - All commands run from `frontend/`. Do not `cd ..` for build tooling.
 - Backend ↔ frontend contract: backend writes JSON, frontend reads it. No shared build, no codegen across the boundary.
-- Package manager: pnpm (lockfile is the source of truth).
+- Package manager: pnpm (lockfile is the source of truth). The Docker build pins `pnpm@10` and uses `--ignore-workspace` because `pnpm-workspace.yaml` carries only `ignoredBuiltDependencies` here, not a real workspace.
 
 ## Skills, plugins & MCP servers
 
 This folder ships a project-local config (`.claude/settings.json` + `.mcp.json`) that pins the toolchain below. They are all available the moment you open Claude Code in `frontend/`.
 
-### 1. `vercel-react-best-practices` (skill, global)
+### `vercel-react-best-practices` (skill, global)
 
 Vercel Engineering's perf playbook for React/Next.js: data fetching, RSC vs client, `Suspense`, caching, bundle hygiene.
 
 - **Auto-triggers** on tasks that touch React components, Next.js pages/routes, data fetching, bundle size, or perf.
 - **Manual call:** describe the work — e.g. "review this RSC for waterfall fetches" — and the skill activates.
-- **Use it before** committing any new route, server action, or `use client` boundary.
 
-### 2. `web-design-guidelines` (skill, global)
+### `web-design-guidelines` (skill, global)
 
 Audits UI code against Web Interface Guidelines (a11y, UX, visual quality).
 
 - **Trigger phrases:** "review my UI", "check accessibility", "audit design", "review UX".
-- **Use it after** Impeccable's polish pass and before merging — catches a11y regressions Impeccable doesn't enforce.
 
-### 3. `context7` (plugin, enabled in `.claude/settings.json`)
+### `context7` (plugin, enabled in `.claude/settings.json`)
 
-Live docs fetcher for libs/frameworks (Next.js, React, Tailwind, shadcn/ui, TanStack, Zod, etc.). Always more current than training data.
+Live docs fetcher for libs/frameworks (Next.js, React, Tailwind, shadcn/ui, TanStack, Zod, …). Always more current than training data.
 
 - **Use it whenever** writing or debugging library-specific code (App Router conventions, server actions API, Tailwind v4 syntax, …).
 - **Don't use it** for general programming concepts, refactoring, or business-logic debugging — read the local code instead.
 - Tools: `mcp__plugin_context7_context7__resolve-library-id`, `…__query-docs`.
 
-### 4. `chrome-devtools` (MCP, scoped via `.mcp.json`)
+### `chrome-devtools` (MCP, scoped via `.mcp.json`)
 
 Drives a real Chrome instance — screenshots, DOM snapshots, console, network, Lighthouse, performance traces.
 
@@ -91,7 +90,7 @@ Drives a real Chrome instance — screenshots, DOM snapshots, console, network, 
   4. `list_network_requests` — fail on 4xx/5xx for app routes.
   5. `lighthouse_audit` on the touched route if perf or a11y was the goal.
 
-### 5. `impeccable` (plugin — install once, then enabled per-project)
+### `impeccable` (plugin — install once, then enabled per-project)
 
 23 commands for opinionated frontend design fluency: `/impeccable polish`, `/audit`, `/critique`, `/shape`, `/teach`, `/craft`, `/live`, etc.
 
@@ -114,21 +113,13 @@ After install, the `impeccable@impeccable` entry in `.claude/settings.json` acti
 
 Pin the ones you use most: `/impeccable pin audit` exposes `/audit` as a top-level shortcut.
 
-## Recommended sequencing on a UI task
-
-1. `context7` — pull current docs for any lib touched.
-2. `/impeccable craft` or hand-write the component.
-3. `vercel-react-best-practices` — perf pass (RSC boundaries, fetch waterfalls, bundle).
-4. `/impeccable polish` + `/impeccable critique` — design pass.
-5. `chrome-devtools` — run it, snapshot it, check console + network + Lighthouse.
-6. `web-design-guidelines` — final a11y/UX audit.
-
 ## Files in this folder
 
-- `package.json`, `pnpm-lock.yaml`, `tsconfig.json`, `next.config.ts`, `eslint.config.mjs`, `postcss.config.mjs` — toolchain.
+- `package.json`, `pnpm-lock.yaml`, `pnpm-workspace.yaml`, `tsconfig.json`, `next.config.ts`, `eslint.config.mjs`, `postcss.config.mjs` — toolchain.
+- `Dockerfile`, `.dockerignore` — production image build (Node 22 + pnpm 10 → Next.js standalone).
 - `src/app/` — App Router pages + API route handlers + global styles.
 - `src/components/` — UI: `DesignShell`, `shells/GridModularShell`, `ClusterWorldMap`, `Filters`, `ValidatorDetail`, `ConfidenceBadge`.
-- `src/lib/` — `api.ts` (server-only backend client), `types.ts` (mirror of backend domain), `stats.ts` (rollups + formatters).
+- `src/lib/` — `api.ts` (server-only backend client), `types.ts` (mirror of backend domain), `stats.ts` (rollups + formatters), `cities.ts` (city → coords lookup).
 - `.claude/settings.json` — enables `context7` + `impeccable` plugins and the `chrome-devtools` MCP server.
 - `.mcp.json` — project-scoped declaration of the `chrome-devtools` MCP server.
 - `CLAUDE.md` — this file.
