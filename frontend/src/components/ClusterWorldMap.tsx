@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import maplibregl, { Map as MlMap, Marker as MlMarker } from "maplibre-gl";
 import "maplibre-gl/dist/maplibre-gl.css";
 
@@ -25,7 +25,6 @@ const STACK_SCREEN_PX = 8;
 const BEESWARM_GEO_DEG = 0.015;
 const MIN_BEESWARM_ZOOM = 11;
 const MIN_BEESWARM_SCREEN_SPREAD = 18;
-const BEESWARM_R = 4.5;
 
 const TIER_VAR: Record<ConfidenceTier, string> = {
   datacenter: "var(--confidence-datacenter)",
@@ -328,11 +327,17 @@ export function ClusterWorldMap({
   const [metric, setMetric] = useState<ClusterMetric>("stake");
   const [styleReady, setStyleReady] = useState(false);
 
-  // Stable refs for callbacks used inside long-lived map handlers.
+  // Stable refs for callbacks used inside long-lived map handlers (init effect
+  // wires them once, then we sync the latest closures here so an in-flight
+  // click after a re-render still calls the freshest callback).
   const onSelectRef = useRef(onSelect);
-  onSelectRef.current = onSelect;
   const onCandidateChangeRef = useRef(onCandidateChange);
-  onCandidateChangeRef.current = onCandidateChange;
+  useEffect(() => {
+    onSelectRef.current = onSelect;
+  }, [onSelect]);
+  useEffect(() => {
+    onCandidateChangeRef.current = onCandidateChange;
+  }, [onCandidateChange]);
 
   const totalLamports = useMemo(
     () => validators.reduce((s, v) => s + v.stake_lamports, 0),
@@ -386,6 +391,41 @@ export function ClusterWorldMap({
     return all;
   }, [markers, zoomBucket, metric]);
 
+  const zoomToCluster = useCallback((cluster: Cluster) => {
+    const map = mapRef.current;
+    if (!map) return;
+    if (cluster.isSingleton) {
+      onSelectRef.current(cluster.members[0].validator);
+      return;
+    }
+    let minLng = Infinity,
+      maxLng = -Infinity,
+      minLat = Infinity,
+      maxLat = -Infinity;
+    for (const m of cluster.members) {
+      if (m.lon < minLng) minLng = m.lon;
+      if (m.lon > maxLng) maxLng = m.lon;
+      if (m.lat < minLat) minLat = m.lat;
+      if (m.lat > maxLat) maxLat = m.lat;
+    }
+    const span = Math.max(maxLng - minLng, maxLat - minLat);
+    if (span < 0.001) {
+      map.flyTo({
+        center: [cluster.centroidLng, cluster.centroidLat],
+        zoom: Math.min(15, map.getZoom() + 2),
+        duration: 600,
+      });
+    } else {
+      map.fitBounds(
+        [
+          [minLng, minLat],
+          [maxLng, maxLat],
+        ],
+        { padding: 60, duration: 600, maxZoom: 16 },
+      );
+    }
+  }, []);
+
   // Sync MapLibre Markers with the cluster array. Markers self-position on
   // pan/zoom — we only re-create them when the cluster set changes (zoom
   // bucket change, metric switch, or selection change for outline).
@@ -417,7 +457,7 @@ export function ClusterWorldMap({
         const offsets = beeswarmOffsets(c.count, BEESWARM_GEO_DEG);
         const sorted = [...c.members].sort(
           (a, b) =>
-            b.stakeShare - a.stakeShare || pubkeyOrdinal(a.pubkey) - pubkeyOrdinal(b.pubkey)
+            b.stakeShare - a.stakeShare || pubkeyOrdinal(a.pubkey) - pubkeyOrdinal(b.pubkey),
         );
         sorted.forEach((m, i) => {
           const [ox, oy] = offsets[i];
@@ -448,43 +488,7 @@ export function ClusterWorldMap({
         .addTo(map);
       markersRef.current.push(marker);
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [clusters, metric, zoomBucket, selectedPubkey]);
-
-  function zoomToCluster(cluster: Cluster) {
-    const map = mapRef.current;
-    if (!map) return;
-    if (cluster.isSingleton) {
-      onSelectRef.current(cluster.members[0].validator);
-      return;
-    }
-    let minLng = Infinity,
-      maxLng = -Infinity,
-      minLat = Infinity,
-      maxLat = -Infinity;
-    for (const m of cluster.members) {
-      if (m.lon < minLng) minLng = m.lon;
-      if (m.lon > maxLng) maxLng = m.lon;
-      if (m.lat < minLat) minLat = m.lat;
-      if (m.lat > maxLat) maxLat = m.lat;
-    }
-    const span = Math.max(maxLng - minLng, maxLat - minLat);
-    if (span < 0.001) {
-      map.flyTo({
-        center: [cluster.centroidLng, cluster.centroidLat],
-        zoom: Math.min(15, map.getZoom() + 2),
-        duration: 600,
-      });
-    } else {
-      map.fitBounds(
-        [
-          [minLng, minLat],
-          [maxLng, maxLat],
-        ],
-        { padding: 60, duration: 600, maxZoom: 16 }
-      );
-    }
-  }
+  }, [clusters, metric, zoomBucket, selectedPubkey, zoomToCluster]);
 
   // Candidate pin marker
   useEffect(() => {
