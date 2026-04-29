@@ -16,6 +16,8 @@ COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
 RUN pnpm install --frozen-lockfile --ignore-workspace
 
 COPY . .
+# Opt into next.config.ts's standalone branch — Vercel builds skip it.
+ENV BUILD_STANDALONE=1
 RUN pnpm --ignore-workspace build
 
 # --- runtime ------------------------------------------------------------------
