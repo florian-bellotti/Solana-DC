@@ -127,12 +127,8 @@ Pin the ones you use most: `/impeccable pin audit` exposes `/audit` as a top-lev
 
 - `package.json`, `pnpm-lock.yaml`, `tsconfig.json`, `next.config.ts`, `eslint.config.mjs`, `postcss.config.mjs` — toolchain.
 - `src/app/` — App Router pages + API route handlers + global styles.
-- `src/components/` — UI: `DesignShell`, `shells/GridModularShell`, `ClusterWorldMap`, `Filters`, `ValidatorDetail`, `ConfidenceBadge`. `WorldMap.tsx` is the d3 fallback (kept until the maplibre version is fully proven).
-- `src/lib/` — `api.ts` (server-only backend client), `types.ts` (mirror of backend domain), `stats.ts` (rollups + formatters), `cities.ts` (city → coords lookup).
+- `src/components/` — UI: `DesignShell`, `shells/GridModularShell`, `ClusterWorldMap`, `Filters`, `ValidatorDetail`, `ConfidenceBadge`.
+- `src/lib/` — `api.ts` (server-only backend client), `types.ts` (mirror of backend domain), `stats.ts` (rollups + formatters).
 - `.claude/settings.json` — enables `context7` + `impeccable` plugins and the `chrome-devtools` MCP server.
 - `.mcp.json` — project-scoped declaration of the `chrome-devtools` MCP server.
 - `CLAUDE.md` — this file.
-
-## Known issues
-
-- `WorldMap.tsx` (d3) is currently unused — keep until the maplibre cluster map (`ClusterWorldMap.tsx`) is locked in, or remove and update this doc.
