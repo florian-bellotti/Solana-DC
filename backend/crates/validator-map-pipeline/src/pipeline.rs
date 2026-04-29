@@ -1,5 +1,5 @@
 use chrono::Utc;
-use validator_map_common::{Resolution, Result, Validator};
+use validator_map_common::{Resolution, Result, Signal, Validator};
 
 use crate::enrichment::Enrichers;
 use crate::resolver::Resolver;
@@ -31,7 +31,24 @@ impl Pipeline {
     }
 
     pub async fn resolve(&self, validator: Validator) -> Resolution {
-        let by_role = self.enrichers.run_per_role(&validator).await;
+        self.resolve_with_preserved(validator, &[]).await
+    }
+
+    /// Re-resolve a validator while preserving previously-stored
+    /// `Signal::ActivePingLatency` entries so the regular scan loop doesn't
+    /// erase data collected by manual `disambiguate` runs. The preserved
+    /// signals are bucketed onto the **TPU** role (the active-measurement
+    /// target documented in `backend/CLAUDE.md` § Phase 2). Non-active-ping
+    /// entries in `prior_signals` are ignored — only `ActivePingLatency` is
+    /// preserved, because every other signal is rebuilt from scratch by the
+    /// per-role enrichers.
+    pub async fn resolve_with_preserved(&self, validator: Validator, prior_signals: &[Signal]) -> Resolution {
+        let mut by_role = self.enrichers.run_per_role(&validator).await;
+        for s in prior_signals {
+            if matches!(s, Signal::ActivePingLatency { .. }) {
+                by_role.tpu.push(s.clone());
+            }
+        }
         let (location, confidence) = self.resolver.resolve_by_role(&validator, &by_role);
         Resolution {
             validator,

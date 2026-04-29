@@ -64,6 +64,19 @@ enum Command {
         /// active-ping signals it produces.
         #[arg(long)]
         pubkey: Option<String>,
+        /// Iterate over **every** validator (sorted by stake desc),
+        /// skipping any that already carry an `ActivePingLatency` signal.
+        /// The run is therefore resumable on interrupt: re-launching picks
+        /// up where the last run stopped. Overrides --tier and
+        /// --verify-city.
+        #[arg(long, default_value_t = false)]
+        all: bool,
+        /// Sleep this many seconds between validators. Lets you stay under
+        /// per-hour rate limits (Globalping = 500 measurements/hr ≈ one
+        /// validator every ~12 s at worst-case 15 probes; safer to set
+        /// 8–10 s).
+        #[arg(long, default_value_t = 0)]
+        throttle_secs: u64,
     },
     /// Deprecated alias for `disambiguate --backend ripe-atlas`. Kept so any
     /// existing scripts / cron entries keep working.
@@ -108,11 +121,13 @@ async fn main() -> anyhow::Result<()> {
             tier,
             verify_city,
             pubkey,
-        }) => Some((*backend, *limit, tier.clone(), *verify_city, pubkey.clone())),
-        Some(Command::RipeDisambiguate { limit, tier }) => Some((MeasurementBackend::RipeAtlas, *limit, tier.clone(), false, None)),
+            all,
+            throttle_secs,
+        }) => Some((*backend, *limit, tier.clone(), *verify_city, pubkey.clone(), *all, *throttle_secs)),
+        Some(Command::RipeDisambiguate { limit, tier }) => Some((MeasurementBackend::RipeAtlas, *limit, tier.clone(), false, None, false, 0)),
         _ => None,
     };
-    if let Some((backend, limit, tier, verify_city, pubkey)) = disambiguate {
+    if let Some((backend, limit, tier, verify_city, pubkey, all, throttle_secs)) = disambiguate {
         let database = Database::connect(&config.database_url).await?;
         database.migrate().await?;
         let parsed_tier = ConfidenceTier::from_str(&tier).map_err(|e| anyhow::anyhow!("invalid --tier: {e}"))?;
@@ -132,14 +147,28 @@ async fn main() -> anyhow::Result<()> {
                 }
             }
         }
-        let selection = match (pubkey.as_deref(), verify_city) {
-            (Some(pk), _) => CandidateSelection::Pubkey(pk.to_string()),
-            (None, true) => CandidateSelection::VerifyCity,
-            (None, false) => CandidateSelection::Tier(parsed_tier),
+        let selection = match (pubkey.as_deref(), all, verify_city) {
+            (Some(pk), _, _) => CandidateSelection::Pubkey(pk.to_string()),
+            (None, true, _) => CandidateSelection::AllResumable,
+            (None, false, true) => CandidateSelection::VerifyCity,
+            (None, false, false) => CandidateSelection::Tier(parsed_tier),
         };
+        // `--all` says "process every unpinged validator". The per-run budget
+        // cap exists to prevent accidental over-spend when running with a
+        // tier filter; in --all mode the rate-limit protection comes from
+        // --throttle-secs instead, so we lift the cap here.
+        let mut effective_limit = limit;
+        if matches!(selection, CandidateSelection::AllResumable) {
+            config.ripe_atlas.max_credits_per_run = u64::MAX;
+            config.globalping.max_probes_per_run = u64::MAX;
+            // Default --limit is 50 — too low for "all". Treat unset/low limit
+            // as unlimited so the loop ends only when there are no more
+            // unpinged candidates.
+            effective_limit = effective_limit.max(100_000);
+        }
         match backend {
-            MeasurementBackend::RipeAtlas => run_ripe_disambiguate(&config, &database, limit, selection).await?,
-            MeasurementBackend::Globalping => run_globalping_disambiguate(&config, &database, limit, selection).await?,
+            MeasurementBackend::RipeAtlas => run_ripe_disambiguate(&config, &database, effective_limit, selection, throttle_secs).await?,
+            MeasurementBackend::Globalping => run_globalping_disambiguate(&config, &database, effective_limit, selection, throttle_secs).await?,
         }
         return Ok(());
     }
@@ -214,7 +243,23 @@ async fn run_one_scan(pipeline: &Arc<Pipeline>, database: &Database) -> Result<(
             let un = Arc::clone(&unknown_counter);
             let split = Arc::clone(&split_counter);
             async move {
-                let resolution = pipeline.resolve(validator).await;
+                let repo = ValidatorRepo::new(&database);
+
+                // Preserve active-ping signals from the prior record when
+                // the TPU IP is unchanged. Without this every regular scan
+                // would silently overwrite the manually-collected
+                // `Signal::ActivePingLatency` entries that disambiguate
+                // earned at the cost of Globalping / RIPE Atlas credits.
+                let prior_pings = match repo.by_pubkey(&validator.pubkey).await {
+                    Ok(Some(existing)) if tpu_ip_matches(&existing, &validator) => existing
+                        .signals
+                        .into_iter()
+                        .filter(|s| matches!(s, validator_map_common::Signal::ActivePingLatency { .. }))
+                        .collect::<Vec<_>>(),
+                    _ => Vec::new(),
+                };
+
+                let resolution = pipeline.resolve_with_preserved(validator, &prior_pings).await;
                 match resolution.confidence.tier {
                     ConfidenceTier::Datacenter => dc.fetch_add(1, Ordering::Relaxed),
                     ConfidenceTier::City => ct.fetch_add(1, Ordering::Relaxed),
@@ -224,7 +269,6 @@ async fn run_one_scan(pipeline: &Arc<Pipeline>, database: &Database) -> Result<(
                 if resolution.location.split_deployment.is_some() {
                     split.fetch_add(1, Ordering::Relaxed);
                 }
-                let repo = ValidatorRepo::new(&database);
                 match repo.upsert(&resolution).await {
                     Ok(_) => {
                         success.fetch_add(1, Ordering::Relaxed);
@@ -287,6 +331,11 @@ enum CandidateSelection {
     /// Target a single validator by pubkey, ignoring tier filters. Used
     /// for debugging — not exposed to scheduled runs.
     Pubkey(String),
+    /// `--all` mode: every validator (sorted by stake desc) that does
+    /// not yet have an `ActivePingLatency` signal. The signal acts as a
+    /// per-row "already pinged" flag, so re-running after a kill resumes
+    /// from the first unpinged validator.
+    AllResumable,
 }
 
 async fn select_candidates(repo: &ValidatorRepo<'_>, selection: &CandidateSelection, limit: usize) -> Result<Vec<StoredValidator>> {
@@ -324,7 +373,33 @@ async fn select_candidates(repo: &ValidatorRepo<'_>, selection: &CandidateSelect
             let mismatched: Vec<StoredValidator> = pool.into_iter().filter(has_registrar_geoip_mismatch).take(limit).collect();
             Ok(mismatched)
         },
+        CandidateSelection::AllResumable => {
+            // Pull every validator with signals so we can filter out
+            // already-pinged rows without a second round-trip. ~756 rows
+            // with their signal arrays is small enough to keep in memory.
+            // The presence of *any* `ActivePingLatency` signal is our
+            // resume flag — once a validator has been pinged, the next
+            // run's filter drops it and the loop continues from the
+            // first unpinged peer.
+            let pool = repo
+                .list_with_signals(&ValidatorListQuery {
+                    limit: 100_000,
+                    offset: 0,
+                    ..Default::default()
+                })
+                .await?;
+            let pending: Vec<StoredValidator> = pool.into_iter().filter(|v| !already_active_pinged(v)).take(limit).collect();
+            Ok(pending)
+        },
     }
+}
+
+/// Resume guard for `--all`: true if the validator already carries at least
+/// one `ActivePingLatency` signal from a previous (Globalping or RIPE Atlas)
+/// disambiguate run. Lets a re-launch after a kill skip past the work that
+/// was already persisted.
+fn already_active_pinged(v: &StoredValidator) -> bool {
+    v.signals.iter().any(|s| matches!(s, validator_map_common::Signal::ActivePingLatency { .. }))
 }
 
 /// True when an iptoasn or rdap (registrar) signal claims one country and
@@ -354,7 +429,7 @@ fn has_registrar_geoip_mismatch(v: &StoredValidator) -> bool {
     matches!((registrar_country, geoip_country), (Some(a), Some(b)) if !a.eq_ignore_ascii_case(b))
 }
 
-async fn run_ripe_disambiguate(config: &Configuration, database: &Database, limit: usize, selection: CandidateSelection) -> Result<()> {
+async fn run_ripe_disambiguate(config: &Configuration, database: &Database, limit: usize, selection: CandidateSelection, throttle_secs: u64) -> Result<()> {
     if limit == 0 {
         tracing::info!("--limit 0; nothing to do");
         return Ok(());
@@ -409,13 +484,24 @@ async fn run_ripe_disambiguate(config: &Configuration, database: &Database, limi
     let mut promoted = 0u64;
     let mut unchanged = 0u64;
     let mut errors = 0u64;
+    let total_candidates = candidates.len();
 
-    for candidate in candidates {
+    for (idx, candidate) in candidates.into_iter().enumerate() {
         let remaining = config.ripe_atlas.max_credits_per_run.saturating_sub(total_credits_used);
         if remaining < PING_CREDITS_PER_PROBE * config.ripe_atlas.probes_per_pass as u64 {
             tracing::info!(remaining, "credit budget exhausted; stopping");
             break;
         }
+
+        tracing::info!(
+            backend = "ripe_atlas",
+            progress = format!("{}/{}", idx + 1, total_candidates),
+            pubkey = %candidate.pubkey,
+            credits_used = total_credits_used,
+            promoted,
+            errors,
+            "disambiguating"
+        );
 
         let Some(ip) = pick_ip(&candidate) else {
             tracing::trace!(pubkey = %candidate.pubkey, "skip (no IP)");
@@ -483,6 +569,10 @@ async fn run_ripe_disambiguate(config: &Configuration, database: &Database, limi
         } else {
             unchanged += 1;
         }
+
+        if throttle_secs > 0 && idx + 1 < total_candidates {
+            sleep(Duration::from_secs(throttle_secs)).await;
+        }
     }
 
     tracing::info!(
@@ -497,7 +587,13 @@ async fn run_ripe_disambiguate(config: &Configuration, database: &Database, limi
     Ok(())
 }
 
-async fn run_globalping_disambiguate(config: &Configuration, database: &Database, limit: usize, selection: CandidateSelection) -> Result<()> {
+async fn run_globalping_disambiguate(
+    config: &Configuration,
+    database: &Database,
+    limit: usize,
+    selection: CandidateSelection,
+    throttle_secs: u64,
+) -> Result<()> {
     if limit == 0 {
         tracing::info!("--limit 0; nothing to do");
         return Ok(());
@@ -546,13 +642,24 @@ async fn run_globalping_disambiguate(config: &Configuration, database: &Database
     let mut promoted = 0u64;
     let mut unchanged = 0u64;
     let mut errors = 0u64;
+    let total_candidates = candidates.len();
 
-    for candidate in candidates {
+    for (idx, candidate) in candidates.into_iter().enumerate() {
         let remaining = config.globalping.max_probes_per_run.saturating_sub(total_probes_used);
         if remaining < config.globalping.probes_per_pass as u64 {
             tracing::info!(remaining, "probe budget exhausted; stopping");
             break;
         }
+
+        tracing::info!(
+            backend = "globalping",
+            progress = format!("{}/{}", idx + 1, total_candidates),
+            pubkey = %candidate.pubkey,
+            probes_used = total_probes_used,
+            promoted,
+            errors,
+            "disambiguating"
+        );
 
         let Some(ip) = pick_ip(&candidate) else {
             tracing::trace!(pubkey = %candidate.pubkey, "skip (no IP)");
@@ -620,6 +727,10 @@ async fn run_globalping_disambiguate(config: &Configuration, database: &Database
         } else {
             unchanged += 1;
         }
+
+        if throttle_secs > 0 && idx + 1 < total_candidates {
+            sleep(Duration::from_secs(throttle_secs)).await;
+        }
     }
 
     tracing::info!(
@@ -639,6 +750,18 @@ async fn run_globalping_disambiguate(config: &Configuration, database: &Database
 /// back to gossip then RPC if TPU isn't set.
 fn pick_ip(v: &StoredValidator) -> Option<IpAddr> {
     v.tpu_ip.as_deref().or(v.gossip_ip.as_deref()).or(v.rpc_ip.as_deref()).and_then(|s| s.parse().ok())
+}
+
+/// Active-ping signals are tied to a specific IP — by convention the TPU IP
+/// (`backend/CLAUDE.md` § Phase 2). Preserving them across a regular scan is
+/// only safe when the TPU endpoint hasn't moved; otherwise the RTT readings
+/// describe the wrong host. If neither side has a TPU IP we conservatively
+/// say it does not match — there is nothing meaningful to preserve.
+fn tpu_ip_matches(existing: &StoredValidator, current: &Validator) -> bool {
+    match (existing.tpu_ip.as_deref(), current.tpu) {
+        (Some(prior), Some(now)) => prior == now.to_string(),
+        _ => false,
+    }
 }
 
 fn stored_to_validator(v: &StoredValidator) -> Validator {

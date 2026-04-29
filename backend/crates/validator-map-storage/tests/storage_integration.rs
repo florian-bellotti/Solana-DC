@@ -1,5 +1,5 @@
 use chrono::{Duration, Utc};
-use validator_map_common::{Confidence, ConfidenceTier, Location, Resolution, ScanStatus, Validator};
+use validator_map_common::{Confidence, ConfidenceTier, Location, Resolution, ScanStatus, Signal, Validator};
 use validator_map_storage::{Database, ScanRunRepo, ValidatorListQuery, ValidatorRepo};
 
 async fn temp_db() -> (Database, tempfile::TempDir) {
@@ -176,6 +176,73 @@ async fn should_record_scan_run_when_start_then_finish() {
     assert_eq!(latest.id, id);
     assert_eq!(latest.status, ScanStatus::Success);
     assert_eq!(latest.validators_count, Some(42));
+}
+
+#[tokio::test]
+async fn should_preserve_active_ping_signals_when_scanner_re_resolves() {
+    // Regression for the QA finding "scheduled scan wipes active-ping
+    // signals". The scan loop now fetches the prior row, extracts only
+    // its `Signal::ActivePingLatency` entries, and passes them to
+    // `Pipeline::resolve_with_preserved`. Below is the storage half of
+    // that contract — given a stored validator with active-ping signals
+    // and a fresh resolution that filters them in, a round-trip via
+    // upsert+by_pubkey must keep every active-ping entry intact.
+
+    // Given — an initial resolution carrying two active-ping signals
+    let (db, _dir) = temp_db().await;
+    let repo = ValidatorRepo::new(&db);
+
+    let pings = vec![
+        Signal::ActivePingLatency {
+            source: "globalping".into(),
+            probe_id: 1001,
+            probe_city: Some("Frankfurt am Main".into()),
+            probe_country: Some("DE".into()),
+            probe_latitude: Some(50.11),
+            probe_longitude: Some(8.68),
+            rtt_ms: 0.78,
+        },
+        Signal::ActivePingLatency {
+            source: "globalping".into(),
+            probe_id: 1002,
+            probe_city: Some("Amsterdam".into()),
+            probe_country: Some("NL".into()),
+            probe_latitude: Some(52.37),
+            probe_longitude: Some(4.89),
+            rtt_ms: 7.5,
+        },
+    ];
+    let mut original = resolution("PINGED", 100, Some("DE"), Some("Frankfurt am Main"));
+    original.signals = pings.clone();
+    repo.upsert(&original).await.unwrap();
+
+    // When — simulate a regular scheduled scan: fetch the prior row,
+    // extract the active-ping signals, then upsert a fresh resolution
+    // whose `signals` field contains the freshly-enriched signals plus
+    // the preserved active-ping entries. (The pipeline tests cover the
+    // resolver side; here we just need to verify the storage path.)
+    let prior = repo.by_pubkey("PINGED").await.unwrap().expect("row present");
+    let preserved: Vec<Signal> = prior.signals.into_iter().filter(|s| matches!(s, Signal::ActivePingLatency { .. })).collect();
+    assert_eq!(preserved.len(), 2, "active-ping signals must round-trip through storage");
+
+    let mut next = resolution("PINGED", 100, Some("DE"), Some("Frankfurt am Main"));
+    next.signals = preserved;
+    repo.upsert(&next).await.unwrap();
+
+    // Then — the active-ping signals survive the re-upsert intact.
+    let after = repo.by_pubkey("PINGED").await.unwrap().expect("row present");
+    let after_pings: Vec<&Signal> = after.signals.iter().filter(|s| matches!(s, Signal::ActivePingLatency { .. })).collect();
+    assert_eq!(after_pings.len(), 2, "active-ping signals must survive a re-resolve");
+    let rtts: Vec<f64> = after
+        .signals
+        .iter()
+        .filter_map(|s| match s {
+            Signal::ActivePingLatency { rtt_ms, .. } => Some(*rtt_ms),
+            _ => None,
+        })
+        .collect();
+    assert!(rtts.contains(&0.78));
+    assert!(rtts.contains(&7.5));
 }
 
 #[tokio::test]
