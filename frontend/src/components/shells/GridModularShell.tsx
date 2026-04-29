@@ -17,7 +17,6 @@ import type {
   DatacenterRollup,
   NearestValidator,
   UnderRepresentedMarket,
-  ValidatorStats,
 } from "@/lib/stats";
 import { countryName } from "@/lib/geo";
 import type { DashboardView, ShellProps } from "./types";
@@ -70,8 +69,8 @@ export function GridModularShell({
   // Section numbering re-flows per view. The toggle isn't numbered; the
   // first numbered band is always Geography (the map). The decentralization
   // view drops Top facilities + Hosting concentration + All validators in
-  // favour of Continental rollup + Proof-of-location + Under-represented
-  // markets, and re-uses the same Cell / SectionHeader primitives.
+  // favour of Continental rollup + Underserved markets, and re-uses the
+  // same Cell / SectionHeader primitives.
   const isDecentralization = view === "decentralization";
 
   return (
@@ -220,9 +219,9 @@ export function GridModularShell({
             tone="tangerine"
           />
           <SmallStat
-            label="Key markets gap"
+            label="Underserved markets"
             value={formatNumber(decentralization.underRepresented.length)}
-            subLabel="major economies with ≤ 1 validator"
+            subLabel="major economies with no real footprint"
             tone="black"
           />
         </section>
@@ -334,17 +333,10 @@ export function GridModularShell({
             </div>
           </section>
 
-          {/* ───── PROOF OF LOCATION ───── */}
-          <ProofOfLocation
-            index={analysis ? 4 : 3}
-            stats={stats}
-            scanDate={date}
-          />
-
           {/* ───── KEY MARKETS GAP ───── */}
           {decentralization.underRepresented.length > 0 ? (
             <UnderRepresented
-              index={analysis ? 5 : 4}
+              index={analysis ? 4 : 3}
               markets={decentralization.underRepresented}
             />
           ) : null}
@@ -1084,6 +1076,10 @@ function ProviderRow({
 // View toggle + hero variants
 // ─────────────────────────────────────────────────────────────────────────────
 
+// Toggle is a `role="group"` of buttons rather than a tablist — activating
+// an option mutates the URL and triggers a full re-render rather than
+// swapping a tabpanel, so the tab/tabpanel ARIA contract doesn't apply
+// cleanly. `aria-pressed` carries the on/off semantic for the active button.
 function ViewToggle({ view }: { view: DashboardView }) {
   const router = useRouter();
   const params = useSearchParams();
@@ -1094,7 +1090,9 @@ function ViewToggle({ view }: { view: DashboardView }) {
     if (next === "latency") sp.delete("view");
     else sp.set("view", next);
     const qs = sp.toString();
-    router.push(qs ? `/?${qs}` : "/", { scroll: false });
+    // `replace` rather than `push` — the user toggles between sibling views;
+    // they don't expect the back button to undo the toggle.
+    router.replace(qs ? `/?${qs}` : "/", { scroll: false });
   };
 
   const labels: Record<DashboardView, { label: string; sub: string }> = {
@@ -1104,7 +1102,7 @@ function ViewToggle({ view }: { view: DashboardView }) {
 
   return (
     <div
-      role="tablist"
+      role="group"
       aria-label="Dashboard view"
       className="flex flex-wrap items-stretch gap-2"
     >
@@ -1114,16 +1112,21 @@ function ViewToggle({ view }: { view: DashboardView }) {
           <button
             key={v}
             type="button"
-            role="tab"
-            aria-selected={active}
+            aria-pressed={active}
             onClick={() => setView(v)}
-            className="group flex flex-col items-start px-4 py-2 text-left transition"
+            className={`group flex flex-col items-start px-4 py-2 text-left transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 ${
+              active
+                ? "hover:bg-[#1a1a1a]"
+                : "hover:bg-[var(--accent-5)]"
+            }`}
             style={{
               background: active ? "#0a0a0a" : "var(--bg-elevated)",
               color: active ? "var(--accent)" : "var(--fg)",
               border: active ? "1px solid #0a0a0a" : "1px solid var(--border)",
               borderRadius: "var(--radius)",
               cursor: "pointer",
+              outlineColor: "var(--fg)",
+              WebkitTapHighlightColor: "transparent",
             }}
           >
             <span
@@ -1264,157 +1267,6 @@ function ContinentCell({
   );
 }
 
-/**
- * Centerpiece for the Foundation pitch: how much of the stake is *provably*
- * located, and by which evidence. The Foundation's blocker on regional
- * stake redistribution is "we can't act on self-reports"; this panel shows
- * what we know and how we know it.
- */
-function ProofOfLocation({
-  index,
-  stats,
-  scanDate,
-}: {
-  index: number;
-  stats: ValidatorStats;
-  scanDate: string;
-}) {
-  const tiers = [
-    {
-      key: "datacenter" as const,
-      label: "Datacenter",
-      stakeShare: stats.stakeShareByTier.datacenter,
-      validators: stats.tierBreakdown.datacenter,
-      tone: "cobalt" as const,
-      evidence: "Cloud IP-range hit, PeeringDB facility, or rDNS hostname → confirmed by sub-3 ms RTT.",
-    },
-    {
-      key: "city" as const,
-      label: "City",
-      stakeShare: stats.stakeShareByTier.city,
-      validators: stats.tierBreakdown.city,
-      tone: "mint" as const,
-      evidence: "GeoIP city corroborated by a sub-3 ms ping from a probe in that metro.",
-    },
-    {
-      key: "country" as const,
-      label: "Country only",
-      stakeShare: stats.stakeShareByTier.country,
-      validators: stats.tierBreakdown.country,
-      tone: "tangerine" as const,
-      evidence: "ASN registrar or GeoIP country, sub-10 ms ping bound. No metro pinned yet.",
-    },
-    {
-      key: "unknown" as const,
-      label: "Unlocated",
-      stakeShare: stats.stakeShareByTier.unknown,
-      validators: stats.tierBreakdown.unknown,
-      tone: "white" as const,
-      evidence: "No usable signal — flagged for the next active-ping pass.",
-    },
-  ];
-  const provenShare = stats.stakeShareByTier.datacenter + stats.stakeShareByTier.city;
-  return (
-    <section>
-      <SectionHeader
-        index={index}
-        label="Proof of location"
-        sub={`${formatPct(provenShare)} of stake is bound to a real city or facility — not a self-report. Methodology audit, ${scanDate}.`}
-      />
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-[1fr_1fr]">
-        <Cell tone="black">
-          <div className="flex flex-col gap-3">
-            <span className="text-[10px] font-bold uppercase tracking-[0.2em]" style={{ color: "rgba(250,204,21,0.7)" }}>
-              How we get there
-            </span>
-            <ol className="flex flex-col gap-2 text-sm font-semibold" style={{ color: "#fafaf5" }}>
-              <li>
-                <span className="vm-display" style={{ color: "var(--accent)" }}>1 ·</span> Passive enrichment: rDNS, ASN registry (iptoasn / RDAP), MaxMind GeoIP, PeeringDB facility lookups, cloud IP ranges.
-              </li>
-              <li>
-                <span className="vm-display" style={{ color: "var(--accent)" }}>2 ·</span> Active narrowing: 1-3 ping passes from RIPE Atlas anchors and Globalping probes, focused around the closest probe each pass.
-              </li>
-              <li>
-                <span className="vm-display" style={{ color: "var(--accent)" }}>3 ·</span> Confidence is bound by the round-trip time. <span style={{ color: "var(--accent)" }}>1 ms ≈ 200 km of fiber</span> — physics, not paperwork.
-              </li>
-            </ol>
-            <span className="text-xs" style={{ color: "rgba(255,255,255,0.55)", marginTop: 4 }}>
-              The radius is a hard upper bound: a validator answering a probe in 2 ms is provably within ~400 km of that probe.
-            </span>
-          </div>
-        </Cell>
-        <Cell tone="white" pad={false}>
-          <ul className="flex flex-col">
-            {tiers.map((t) => (
-              <ProofTierRow key={t.key} tier={t} />
-            ))}
-          </ul>
-        </Cell>
-      </div>
-    </section>
-  );
-}
-
-function ProofTierRow({
-  tier,
-}: {
-  tier: {
-    label: string;
-    stakeShare: number;
-    validators: number;
-    tone: CellTone;
-    evidence: string;
-  };
-}) {
-  const dotColor = TONE_BG[tier.tone];
-  const widthPct = Math.max(0, Math.min(100, tier.stakeShare * 100));
-  return (
-    <li className="border-b last:border-b-0" style={{ borderColor: "var(--border)" }}>
-      <div className="grid grid-cols-[16px_1fr_auto] items-baseline gap-x-3 gap-y-1 px-5 py-4 sm:grid-cols-[16px_140px_1fr_88px]">
-        <span
-          className="mt-1.5 inline-block h-2.5 w-2.5"
-          style={{
-            background: dotColor,
-            border: tier.tone === "white" ? "1px solid var(--border)" : "none",
-            borderRadius: "var(--radius-pill)",
-          }}
-        />
-        <span
-          className="vm-display text-sm font-bold"
-          style={{ color: "var(--fg)", letterSpacing: "-0.015em" }}
-        >
-          {tier.label}
-          <span className="ml-2 text-[10px] font-bold uppercase tracking-[0.18em]" style={{ color: "var(--fg-subtle)" }}>
-            {formatNumber(tier.validators)} val
-          </span>
-        </span>
-        <span
-          className="col-start-2 col-end-4 mt-1 text-xs font-medium sm:col-start-3 sm:col-end-4"
-          style={{ color: "var(--fg-muted)" }}
-        >
-          {tier.evidence}
-        </span>
-        <span
-          className="vm-display whitespace-nowrap text-right tabular-nums sm:order-last"
-          style={{ color: "var(--accent-2)", letterSpacing: "-0.025em", fontWeight: 800, fontSize: 18 }}
-        >
-          {formatPct(tier.stakeShare)}
-        </span>
-        {/* Inline bar — full row on mobile, runs along the row on sm+ */}
-        <div
-          className="col-start-2 col-end-4 h-1.5 w-full sm:col-start-3 sm:col-end-5"
-          style={{ background: "var(--border)", borderRadius: "999px" }}
-        >
-          <div
-            className="h-full"
-            style={{ width: `${widthPct}%`, background: dotColor, borderRadius: "999px" }}
-          />
-        </div>
-      </div>
-    </li>
-  );
-}
-
 function UnderRepresented({
   index,
   markets,
@@ -1426,8 +1278,8 @@ function UnderRepresented({
     <section>
       <SectionHeader
         index={index}
-        label="Key markets gap"
-        sub={`${markets.length} major economies hold ≤ 1 validator — addressable populations that the network can't reach at low latency`}
+        label="Underserved markets"
+        sub={`${markets.length} major economies have no real validator footprint`}
       />
       <Cell tone="white" pad={false}>
         <ul className="flex flex-col">
