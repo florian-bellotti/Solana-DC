@@ -318,14 +318,16 @@ export function GridModularShell({
                   key={c.code}
                   rank={idx + 1}
                   continent={c}
+                  // Row 1: Europe + NA share the headline split (7/5).
+                  // Row 2+: every other continent gets an even 4-col slot so
+                  // the row always closes to a clean 12 — no orphan trailing
+                  // cell when there are 5 continents (Asia / SA / Africa).
                   span={
                     idx === 0
                       ? "col-span-12 md:col-span-7"
                       : idx === 1
                       ? "col-span-12 md:col-span-5"
-                      : idx < 4
-                      ? "col-span-12 md:col-span-4"
-                      : "col-span-6 md:col-span-3"
+                      : "col-span-12 md:col-span-4"
                   }
                   swatch={SWATCHES[idx % SWATCHES.length]}
                 />
@@ -740,9 +742,9 @@ function DatacenterCell({
   onPick: () => void;
 }) {
   return (
-    <button type="button" onClick={onPick} className={`group ${span} text-left`}>
+    <button type="button" onClick={onPick} className={`group ${span} h-full text-left`}>
       <div
-        className="relative overflow-hidden transition-transform group-hover:-translate-y-1"
+        className="relative h-full overflow-hidden transition-transform group-hover:-translate-y-1"
         style={{
           background: swatch.bg,
           color: swatch.fg,
@@ -1213,9 +1215,9 @@ function ContinentCell({
   swatch: { bg: string; fg: string };
 }) {
   return (
-    <div className={span}>
+    <div className={`${span} h-full`}>
       <div
-        className="relative overflow-hidden"
+        className="relative h-full overflow-hidden"
         style={{
           background: swatch.bg,
           color: swatch.fg,
