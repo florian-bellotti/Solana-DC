@@ -2,6 +2,7 @@
 
 import { useRouter, useSearchParams } from "next/navigation";
 
+import { ChoroplethWorldMap } from "../ChoroplethWorldMap";
 import { ClusterWorldMap } from "../ClusterWorldMap";
 import {
   approxLatencyMs,
@@ -256,15 +257,27 @@ export function GridModularShell({
 
       {/* ───── MAP ───── */}
       <section>
-        <SectionHeader index={1} label="Geography" sub="Click a cluster to drill in · click empty space to drop a deployment pin" />
+        <SectionHeader
+          index={1}
+          label="Geography"
+          sub={
+            isDecentralization
+              ? "Country shading reflects share of stake (or validator count). Hover for details."
+              : "Click a cluster to drill in · click empty space to drop a deployment pin"
+          }
+        />
         <Cell tone="white" pad={false}>
-          <ClusterWorldMap
-            validators={validators}
-            onSelect={onSelect}
-            selectedPubkey={selectedPubkey}
-            candidate={candidate}
-            onCandidateChange={onCandidateChange}
-          />
+          {isDecentralization ? (
+            <ChoroplethWorldMap validators={validators} />
+          ) : (
+            <ClusterWorldMap
+              validators={validators}
+              onSelect={onSelect}
+              selectedPubkey={selectedPubkey}
+              candidate={candidate}
+              onCandidateChange={onCandidateChange}
+            />
+          )}
         </Cell>
       </section>
 
