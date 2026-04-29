@@ -854,6 +854,7 @@ function ProviderConcentration({
 }) {
   const top = providers[0];
   const topShare = top ? top.stake_lamports / totalStakeLamports : 0;
+  const overConcentrated = topShare > 0.5;
   return (
     <section>
       <SectionHeader
@@ -861,10 +862,41 @@ function ProviderConcentration({
         label="Hosting concentration"
         sub={`Stake share by provider, attributed by TPU IP · top ${providers.length} of many`}
       />
+      {overConcentrated && top ? (
+        <div
+          role="alert"
+          aria-live="polite"
+          className="mb-4 flex items-start gap-3 px-4 py-3"
+          style={{
+            background: "var(--accent)",
+            color: "rgba(0,0,0,0.85)",
+            borderRadius: "var(--radius)",
+            border: "1px solid rgba(0,0,0,0.18)",
+          }}
+        >
+          <span
+            aria-hidden
+            className="mt-0.5 grid h-6 w-6 flex-shrink-0 place-items-center rounded-full"
+            style={{ background: "rgba(0,0,0,0.85)", color: "var(--accent)" }}
+          >
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none">
+              <path d="M12 3 L22 21 L2 21 Z" stroke="currentColor" strokeWidth="2.5" strokeLinejoin="round" />
+              <line x1="12" y1="10" x2="12" y2="15" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" />
+              <circle cx="12" cy="18" r="1.2" fill="currentColor" />
+            </svg>
+          </span>
+          <div className="flex flex-col gap-0.5">
+            <span className="text-[11px] font-bold uppercase tracking-[0.18em]">Concentration risk</span>
+            <span className="vm-display text-base font-bold leading-snug" style={{ letterSpacing: "-0.01em" }}>
+              {top.provider} hosts {formatPct(topShare)} of all staked SOL — single point of operational failure
+            </span>
+          </div>
+        </div>
+      ) : null}
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-[280px_1fr]">
-        <Cell tone={topShare > 0.5 ? "yellow" : "white"} pad>
+        <Cell tone={overConcentrated ? "yellow" : "white"} pad>
           <div className="flex flex-col gap-1">
-            <span className="text-[10px] font-bold uppercase tracking-[0.18em]" style={{ color: topShare > 0.5 ? "rgba(0,0,0,0.65)" : "var(--fg-subtle)" }}>
+            <span className="text-[10px] font-bold uppercase tracking-[0.18em]" style={{ color: overConcentrated ? "rgba(0,0,0,0.65)" : "var(--fg-subtle)" }}>
               Largest provider
             </span>
             <span className="vm-display text-3xl tabular-nums" style={{ letterSpacing: "-0.025em", fontWeight: 800 }}>
@@ -873,7 +905,7 @@ function ProviderConcentration({
             <span className="text-sm font-semibold" style={{ fontFamily: "var(--font-mono)" }}>
               {top?.provider ?? "—"}
             </span>
-            <span className="text-xs" style={{ color: topShare > 0.5 ? "rgba(0,0,0,0.65)" : "var(--fg-muted)" }}>
+            <span className="text-xs" style={{ color: overConcentrated ? "rgba(0,0,0,0.65)" : "var(--fg-muted)" }}>
               {top ? `${formatNumber(top.validators)} validators · ${formatSolShort(top.stake_lamports / LAMPORTS_PER_SOL)} SOL` : ""}
             </span>
           </div>
