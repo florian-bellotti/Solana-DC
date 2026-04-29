@@ -1,4 +1,4 @@
-import type { ConfidenceTier, StoredValidator } from "./types";
+import type { ConfidenceTier, Location, StoredValidator } from "./types";
 
 const LAMPORTS_PER_SOL = 1_000_000_000;
 // Solana mainnet epoch length in slots. ~432,000 slots per epoch (~2 days at
@@ -286,4 +286,29 @@ export function expectedSlotsPerEpoch(stakeShare: number): number {
 export function expectedBlocksPerDay(stakeShare: number): number {
   // 1 epoch ≈ 2 days — half of slots/epoch is per day.
   return Math.round(stakeShare * SLOTS_PER_EPOCH * 0.5);
+}
+
+/**
+ * Compact one-line place label for list rows: datacenter (when known) +
+ * city + country. Drops a city that's already mentioned in the datacenter
+ * name (case-insensitive substring) to avoid "Equinix TR1 - Toronto,
+ * Toronto, CA" — just "Equinix TR1 - Toronto, CA". Falls back to
+ * "city, country" then country alone then "—".
+ */
+export function formatPlace(loc: Location): string {
+  const country = loc.country ?? "";
+  const dcName = loc.datacenter?.name;
+  if (dcName) {
+    const city = loc.city ?? loc.datacenter?.city ?? "";
+    // Match by the first whitespace-separated token of the city — handles
+    // "Frankfurt am Main" vs "Frankfurt" inside the facility name.
+    const cityHead = city.split(/\s+/)[0] ?? "";
+    const cityInName = cityHead.length > 0 && dcName.toLowerCase().includes(cityHead.toLowerCase());
+    const parts = [dcName];
+    if (city && !cityInName) parts.push(city);
+    if (country) parts.push(country);
+    return parts.join(", ");
+  }
+  const fallback = [loc.city, country].filter(Boolean).join(", ");
+  return fallback || country || "—";
 }

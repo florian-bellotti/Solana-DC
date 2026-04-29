@@ -14,6 +14,11 @@ data/
 # MaxMind extracted folders sitting at the repo root
 GeoLite2-*/
 
+# Local secrets — env files holding API keys, never committed
+.env
+.env.*
+!.env.example
+
 # Frontend (TBD)
 node_modules/
 dist/
@@ -27,3 +32,6 @@ dist/
 
 # OS
 .DS_Store
+
+# Claude Code agent runtime state — local locks, scheduled-task metadata
+.claude/

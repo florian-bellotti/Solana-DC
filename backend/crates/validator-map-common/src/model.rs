@@ -41,11 +41,32 @@ pub struct Facility {
     pub longitude: Option<f64>,
 }
 
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Hash)]
+#[serde(rename_all = "snake_case")]
+pub enum IpRole {
+    Gossip,
+    Tpu,
+    Rpc,
+}
+
+impl fmt::Display for IpRole {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let s = match self {
+            Self::Gossip => "gossip",
+            Self::Tpu => "tpu",
+            Self::Rpc => "rpc",
+        };
+        f.write_str(s)
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Signal {
     Rdns {
         hostname: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        ip_role: Option<IpRole>,
     },
     Rdap(Asn),
     Iptoasn(Asn),
@@ -54,17 +75,27 @@ pub enum Signal {
         provider: String,
         region: String,
         cidr: IpNet,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        ip_role: Option<IpRole>,
     },
     GeoIpCity {
         city: Option<String>,
         country: String,
         latitude: Option<f64>,
         longitude: Option<f64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        ip_role: Option<IpRole>,
     },
     GeoIpAsn(Asn),
-    /// One ping measurement from a RIPE Atlas probe. Multiple of these on the
-    /// same validator are produced by a single `ripe-disambiguate` run.
-    RipeAtlasLatency {
+    /// One ping measurement from an active-measurement probe (RIPE Atlas or
+    /// Globalping). Multiple of these on the same validator are produced by
+    /// a single disambiguation run. The `source` field distinguishes the
+    /// backend; older rows that predate the rename deserialize via the
+    /// `ripe_atlas_latency` alias and default `source = "ripe_atlas"`.
+    #[serde(alias = "ripe_atlas_latency")]
+    ActivePingLatency {
+        #[serde(default = "default_active_ping_source")]
+        source: String,
         probe_id: u64,
         probe_city: Option<String>,
         probe_country: Option<String>,
@@ -74,12 +105,38 @@ pub enum Signal {
     },
 }
 
+fn default_active_ping_source() -> String {
+    "ripe_atlas".to_string()
+}
+
 impl Signal {
     pub fn as_asn(&self) -> Option<&Asn> {
         match self {
             Signal::Rdap(a) | Signal::Iptoasn(a) | Signal::GeoIpAsn(a) => Some(a),
             _ => None,
         }
+    }
+
+    /// Origin IP role for signals that carry one (rDNS, cloud-range, GeoIP-city).
+    /// ASN-based signals are role-agnostic since ASN lookups depend only on the
+    /// IP and don't change semantics across roles.
+    pub fn ip_role(&self) -> Option<IpRole> {
+        match self {
+            Signal::Rdns { ip_role, .. } | Signal::CloudRange { ip_role, .. } | Signal::GeoIpCity { ip_role, .. } => *ip_role,
+            _ => None,
+        }
+    }
+
+    /// Returns a copy of the signal with `ip_role` set to the given value.
+    /// No-op for variants that don't carry a role.
+    pub fn with_ip_role(mut self, role: IpRole) -> Self {
+        match &mut self {
+            Signal::Rdns { ip_role, .. } | Signal::CloudRange { ip_role, .. } | Signal::GeoIpCity { ip_role, .. } => {
+                *ip_role = Some(role);
+            },
+            _ => {},
+        }
+        self
     }
 }
 
@@ -132,6 +189,30 @@ pub struct Location {
     pub asn: Option<Asn>,
     pub latitude: Option<f64>,
     pub longitude: Option<f64>,
+    /// Set when the validator's gossip / TPU / RPC IPs resolve to materially
+    /// different cities. Important for HFT colocation: the TPU IP is the one
+    /// that matters for ingress latency. When this is set, `city` and
+    /// `datacenter` reflect the **TPU** location (or gossip if TPU absent).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub split_deployment: Option<SplitDeployment>,
+}
+
+/// Per-role city snapshots when a validator runs across multiple datacenters.
+/// Built only when at least two roles resolve to different cities.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct SplitDeployment {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gossip_city: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gossip_country: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tpu_city: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tpu_country: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rpc_city: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rpc_country: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

@@ -34,6 +34,17 @@
         "narrow_safety_factor": 2.0,
         "measurement_timeout_seconds": 120,
         "anchors_cache_ttl_seconds": 604800
+    },
+    "globalping": {
+        "base_url": "https://api.globalping.io/v1",
+        "api_key": null,
+        "max_probes_per_run": 500,
+        "probes_per_pass": 5,
+        "max_passes": 3,
+        "min_rtt_to_stop_ms": 0.5,
+        "narrow_safety_factor": 2.0,
+        "measurement_timeout_seconds": 60,
+        "packets": 4
     }
 }
 

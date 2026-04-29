@@ -10,144 +10,71 @@
 
 :root,
 [data-theme="grid-modular"] {
-  /* Modular Geometry — Aave/Liquity/Linea inspired bento with bold colored
-   * cells, quarter-circle decorations and large geometric typography. */
-  --bg: #f5f3ed;
-  --bg-elevated: #ffffff;
-  --bg-overlay: #ffffffee;
-  --fg: #0f1023;
-  --fg-muted: #5b5d8a;
-  --fg-subtle: #8b8db5;
-  --border: #e5e3d6;
-  --border-strong: #0f1023;
-  --accent: #7c75ff;
-  --accent-2: #ff5e3a;
-  --accent-3: #ffd84d;
-  --accent-4: #6cb4ff;
-  --accent-5: #5ee0a3;
-  --accent-fg: #ffffff;
-  --danger: #e11d48;
-  --warn: #f59e0b;
-  --confidence-datacenter: #7c75ff;
-  --confidence-city: #6cb4ff;
-  --confidence-country: #ffd84d;
-  --confidence-unknown: #c2c2d6;
-  --map-water: #f5f3ed;
-  --map-land: #ffffff;
-  --map-stroke: #d4d2c4;
-  --font-display: var(--font-geist-sans);
-  --font-body: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
-  --radius: 20px;
-  --radius-lg: 28px;
-  --radius-pill: 9999px;
-  --shadow-sm: 0 1px 0 #e5e3d6;
-  --shadow-lg: 0 20px 60px -20px rgba(15, 16, 35, 0.12);
-  --glow: none;
-  --letter-spacing-display: -0.04em;
-  --display-weight: 700;
-  --display-transform: none;
-  --hero-gradient: none;
-}
-
-[data-theme="crimson-mono"] {
-  --bg: #ffffff;
+  /* Bento — Linea-inspired digital geometry: bright yellow + cobalt blue + mint
+   * on warm cream, dot textures, sharp-cornered rectangular bento with very
+   * bold black sans typography. */
+  --bg: #fffbeb;
   --bg-elevated: #ffffff;
   --bg-overlay: #ffffffee;
   --fg: #0a0a0a;
   --fg-muted: #525252;
   --fg-subtle: #a3a3a3;
-  --border: #e5e5e5;
+  --border: #f0e6c8;
   --border-strong: #0a0a0a;
-  --accent: #dc2626;
-  --accent-2: #0a0a0a;
-  --accent-fg: #ffffff;
+  --accent: #facc15;       /* bright yellow */
+  --accent-2: #1e40af;     /* cobalt blue */
+  --accent-3: #10b981;     /* mint green */
+  --accent-4: #f97316;     /* tangerine */
+  --accent-5: #fafaf5;     /* off-white */
+  --accent-fg: #0a0a0a;    /* yellow needs dark text */
   --danger: #dc2626;
-  --warn: #d97706;
-  --confidence-datacenter: #dc2626;
-  --confidence-city: #525252;
-  --confidence-country: #a3a3a3;
-  --confidence-unknown: #d4d4d4;
-  --map-water: #fafafa;
-  --map-land: #f5f5f5;
+  --warn: #f59e0b;
+  --confidence-datacenter: #1e40af;
+  --confidence-city: #10b981;
+  --confidence-country: #facc15;
+  --confidence-unknown: #a3a3a3;
+  --map-water: #fffbeb;
+  --map-land: #ffffff;
   --map-stroke: #d4d4d4;
   --font-display: var(--font-geist-sans);
   --font-body: var(--font-geist-sans);
   --font-mono: var(--font-geist-mono);
-  --radius: 4px;
-  --radius-lg: 8px;
+  --radius: 12px;
+  --radius-lg: 16px;
   --radius-pill: 9999px;
-  --shadow-sm: 0 1px 0 #e5e5e5;
-  --shadow-lg: 0 24px 48px -16px rgba(0, 0, 0, 0.18);
+  --shadow-sm: 0 1px 0 #f0e6c8;
+  --shadow-lg: 0 16px 32px -12px rgba(10, 10, 10, 0.12);
   --glow: none;
-  --letter-spacing-display: -0.04em;
-  --display-weight: 700;
+  --letter-spacing-display: -0.045em;
+  --display-weight: 800;
   --display-transform: none;
   --hero-gradient: none;
 }
 
-[data-theme="companion"] {
-  /* Companion — Phantom-inspired: lavender bg, vibrant purple, golden yellow,
-   * Instrument Serif for editorial display. Ghost as decorative motif, not
-   * cartoon mascot. */
-  --bg: #f3e8ff;
+[data-theme="solana"] {
+  /* Solana brand — exactly the Hyper Pop layout but recoloured with the
+   * Foundation's canonical brand pair: purple #9945FF + mint #14F195, with
+   * ink black for graphic contrast on a clean white field. */
+  --bg: #ffffff;
   --bg-elevated: #ffffff;
   --bg-overlay: #ffffffee;
-  --fg: #1a0b2e;
-  --fg-muted: #5b21b6;
-  --fg-subtle: #a78bfa;
-  --border: #e9d5ff;
-  --border-strong: #7c3aed;
-  --accent: #7c3aed;
-  --accent-2: #f59e0b;
-  --accent-3: #ec4899;
-  --accent-fg: #ffffff;
-  --danger: #ef4444;
-  --warn: #f59e0b;
-  --confidence-datacenter: #7c3aed;
-  --confidence-city: #06b6d4;
-  --confidence-country: #f59e0b;
-  --confidence-unknown: #c4b5fd;
-  --map-water: #f3e8ff;
-  --map-land: #ede9fe;
-  --map-stroke: #c4b5fd;
-  --font-display: var(--font-instrument-serif);
-  --font-body: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
-  --radius: 24px;
-  --radius-lg: 32px;
-  --radius-pill: 9999px;
-  --shadow-sm: 0 4px 16px rgba(124, 58, 237, 0.08);
-  --shadow-lg: 0 24px 60px -20px rgba(124, 58, 237, 0.3);
-  --glow: 0 0 32px rgba(124, 58, 237, 0.4);
-  --letter-spacing-display: -0.02em;
-  --display-weight: 400;
-  --display-transform: none;
-  --hero-gradient: linear-gradient(180deg, #f3e8ff 0%, #ede9fe 100%);
-}
-
-[data-theme="hyper-pop"] {
-  /* Electric Cyan + Acid Lime, with hot orange accents on warm cream — no pink */
-  --bg: #fff7ed;
-  --bg-elevated: #ffffff;
-  --bg-overlay: #fff7edee;
   --fg: #0a0a0a;
   --fg-muted: #404040;
   --fg-subtle: #737373;
-  --border: #fed7aa;
+  --border: #f3e6ff;
   --border-strong: #0a0a0a;
-  --accent: #06b6d4;
-  --accent-2: #84cc16;
-  --accent-3: #f97316;
+  --accent: #9945ff;       /* Solana purple */
+  --accent-2: #14f195;     /* Solana mint */
+  --accent-3: #dc1fff;     /* magenta middle of the brand gradient */
   --accent-fg: #ffffff;
   --danger: #dc2626;
   --warn: #f59e0b;
-  --confidence-datacenter: #06b6d4;
-  --confidence-city: #84cc16;
-  --confidence-country: #f97316;
+  --confidence-datacenter: #14f195;
+  --confidence-city: #9945ff;
+  --confidence-country: #dc1fff;
   --confidence-unknown: #a3a3a3;
-  --map-water: #fff7ed;
-  --map-land: #fed7aa;
+  --map-water: #ffffff;
+  --map-land: #f7f0ff;
   --map-stroke: #0a0a0a;
   --font-display: var(--font-geist-sans);
   --font-body: var(--font-geist-sans);
@@ -155,13 +82,53 @@
   --radius: 20px;
   --radius-lg: 28px;
   --radius-pill: 9999px;
-  --shadow-sm: 4px 4px 0 #84cc16;
-  --shadow-lg: 12px 12px 0 #06b6d4;
-  --glow: 0 0 32px rgba(6, 182, 212, 0.5);
+  --shadow-sm: 4px 4px 0 #14f195;
+  --shadow-lg: 12px 12px 0 #9945ff;
+  --glow: 0 0 32px rgba(153, 69, 255, 0.5);
   --letter-spacing-display: -0.05em;
   --display-weight: 800;
   --display-transform: none;
-  --hero-gradient: linear-gradient(135deg, #fff7ed 0%, #ecfccb 50%, #cffafe 100%);
+  --hero-gradient: linear-gradient(135deg, #ffffff 0%, #f3e6ff 50%, #d8fff0 100%);
+}
+
+[data-theme="hyper-pop"] {
+  /* Brat Lime — saturated lime green is the dominant brand, butter yellow is
+   * secondary, deep ink black is graphic contrast, on a butter-tinted cream
+   * background. No pink, no cyan: this palette is fully green-led. */
+  --bg: #fefce8;
+  --bg-elevated: #ffffff;
+  --bg-overlay: #fefce8ee;
+  --fg: #0a0a0a;
+  --fg-muted: #404040;
+  --fg-subtle: #737373;
+  --border: #d9f99d;
+  --border-strong: #0a0a0a;
+  --accent: #84cc16;       /* saturated lime — dominant */
+  --accent-2: #fde047;     /* butter yellow — secondary */
+  --accent-3: #1e3a8a;     /* deep ink blue — rarely used */
+  --accent-fg: #0a0a0a;
+  --danger: #dc2626;
+  --warn: #f59e0b;
+  --confidence-datacenter: #84cc16;
+  --confidence-city: #1e3a8a;
+  --confidence-country: #fde047;
+  --confidence-unknown: #a3a3a3;
+  --map-water: #fefce8;
+  --map-land: #ecfccb;
+  --map-stroke: #0a0a0a;
+  --font-display: var(--font-geist-sans);
+  --font-body: var(--font-geist-sans);
+  --font-mono: var(--font-geist-mono);
+  --radius: 20px;
+  --radius-lg: 28px;
+  --radius-pill: 9999px;
+  --shadow-sm: 4px 4px 0 #fde047;
+  --shadow-lg: 12px 12px 0 #84cc16;
+  --glow: 0 0 32px rgba(132, 204, 22, 0.5);
+  --letter-spacing-display: -0.05em;
+  --display-weight: 800;
+  --display-transform: none;
+  --hero-gradient: linear-gradient(135deg, #fefce8 0%, #ecfccb 60%, #fef9c3 100%);
 }
 
 /* ---------------------------------------------------------------------------
@@ -198,23 +165,24 @@ html, body {
   font-family: var(--font-body);
 }
 
-[data-theme="companion"] body,
-[data-theme="hyper-pop"] body {
+[data-theme="hyper-pop"] body,
+[data-theme="solana"] body {
   background-attachment: fixed;
   background-image: var(--hero-gradient);
 }
 
-[data-theme="companion"] body {
+[data-theme="solana"] body {
   background-image:
-    radial-gradient(800px circle at 10% 0%, rgba(245, 158, 11, 0.12), transparent 60%),
-    radial-gradient(900px circle at 90% 30%, rgba(124, 58, 237, 0.16), transparent 60%),
+    radial-gradient(900px circle at 5% 0%, rgba(153, 69, 255, 0.16), transparent 55%),
+    radial-gradient(900px circle at 95% 100%, rgba(20, 241, 149, 0.18), transparent 55%),
+    radial-gradient(700px circle at 80% 30%, rgba(220, 31, 255, 0.10), transparent 55%),
     var(--hero-gradient);
 }
 
 [data-theme="hyper-pop"] body {
   background-image:
-    radial-gradient(600px circle at 10% 10%, rgba(6, 182, 212, 0.18), transparent 60%),
-    radial-gradient(600px circle at 90% 90%, rgba(132, 204, 22, 0.18), transparent 60%),
+    radial-gradient(800px circle at 10% 10%, rgba(132, 204, 22, 0.22), transparent 60%),
+    radial-gradient(800px circle at 90% 90%, rgba(253, 224, 71, 0.22), transparent 60%),
     var(--hero-gradient);
 }
 

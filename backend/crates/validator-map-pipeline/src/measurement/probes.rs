@@ -131,6 +131,55 @@ impl AnchorRegistry {
     pub fn find_by_probe_id(&self, probe_id: u64) -> Option<&Anchor> {
         self.anchors.iter().find(|a| a.probe_id == probe_id)
     }
+
+    /// Selection helper for adaptive narrowing passes. Filters anchors
+    /// within `radius_km` of the centre, excludes those whose city already
+    /// appeared in a previous pass (avoids re-pinging the same metro), and
+    /// returns up to `n` picks: the **closest-to-centre** anchor first,
+    /// then farthest-point sampling from that seed to spread around the
+    /// disc for triangulation. This is materially different from
+    /// `select_within_radius` which seeds from `anchors[0]` and tends to
+    /// re-pick the same global spread on every narrowing pass when the
+    /// radius is large.
+    pub fn select_for_narrowing(&self, center_lat: f64, center_lon: f64, radius_km: f64, n: usize, exclude_cities: &std::collections::BTreeSet<String>) -> Vec<&Anchor> {
+        let mut in_radius: Vec<(f64, &Anchor)> = self
+            .anchors
+            .iter()
+            .filter(|a| !exclude_cities.contains(&a.city.to_lowercase()))
+            .map(|a| (haversine_km(center_lat, center_lon, a.latitude, a.longitude), a))
+            .filter(|(d, _)| *d <= radius_km)
+            .collect();
+        if in_radius.is_empty() {
+            return Vec::new();
+        }
+        // Sort by distance — first element is the closest to centre.
+        in_radius.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
+
+        let take = n.min(in_radius.len());
+        let candidates: Vec<&Anchor> = in_radius.iter().map(|(_, a)| *a).collect();
+        let mut selected: Vec<&Anchor> = Vec::with_capacity(take);
+        selected.push(candidates[0]);
+        while selected.len() < take {
+            let next = candidates.iter().filter(|a| !selected.iter().any(|s| s.probe_id == a.probe_id)).max_by(|a, b| {
+                let da = min_distance_km(a, &selected);
+                let db = min_distance_km(b, &selected);
+                da.partial_cmp(&db).unwrap_or(std::cmp::Ordering::Equal)
+            });
+            match next {
+                Some(a) => selected.push(*a),
+                None => break,
+            }
+        }
+        selected
+    }
+
+    /// Curated, network-free registry built from the embedded fallback list.
+    /// Used by the Globalping backend, which selects probes by city/country
+    /// query rather than by stable probe ID — the embedded list is just a
+    /// well-distributed pool of metros to seed adaptive narrowing.
+    pub fn curated() -> Self {
+        Self { anchors: fallback_anchors() }
+    }
 }
 
 fn min_distance_km(candidate: &Anchor, set: &[&Anchor]) -> f64 {
@@ -226,16 +275,62 @@ async fn fetch_anchors(client: &RipeAtlasClient) -> Result<Vec<Anchor>> {
 }
 
 /// Embedded fallback used when the API is unreachable AND we have no cached
-/// copy. Same 18 anchors that shipped before the registry was dynamic —
-/// enough to produce a useful pass 1 even with no network access to RIPE.
+/// copy. 18 globally distributed anchors. **Order matters**: greedy
+/// farthest-point sampling uses `[0]` as the seed — putting New York first
+/// guarantees the eastern US (where most top-stake validators colocate) is
+/// always covered in pass 1, even at the smallest probe budget. The
+/// remaining order is chosen so the next greedy steps reach Sydney, Tokyo,
+/// São Paulo, Frankfurt — i.e. all six continents within 5 probes.
 fn fallback_anchors() -> Vec<Anchor> {
     vec![
+        Anchor {
+            probe_id: 6024,
+            city: "New York".into(),
+            country: "US".into(),
+            latitude: 40.71,
+            longitude: -74.01,
+        },
+        Anchor {
+            probe_id: 6075,
+            city: "Sydney".into(),
+            country: "AU".into(),
+            latitude: -33.87,
+            longitude: 151.21,
+        },
+        Anchor {
+            probe_id: 6087,
+            city: "Tokyo".into(),
+            country: "JP".into(),
+            latitude: 35.69,
+            longitude: 139.69,
+        },
+        Anchor {
+            probe_id: 6191,
+            city: "São Paulo".into(),
+            country: "BR".into(),
+            latitude: -23.55,
+            longitude: -46.63,
+        },
         Anchor {
             probe_id: 6151,
             city: "Frankfurt am Main".into(),
             country: "DE".into(),
             latitude: 50.11,
             longitude: 8.68,
+        },
+        Anchor {
+            probe_id: 6126,
+            city: "Los Angeles".into(),
+            country: "US".into(),
+            latitude: 34.05,
+            longitude: -118.24,
+        },
+        Anchor {
+            probe_id: 6217,
+            city: "Singapore".into(),
+            country: "SG".into(),
+            latitude: 1.35,
+            longitude: 103.82,
         },
         Anchor {
             probe_id: 6207,
@@ -287,13 +382,6 @@ fn fallback_anchors() -> Vec<Anchor> {
             longitude: -77.49,
         },
         Anchor {
-            probe_id: 6024,
-            city: "New York".into(),
-            country: "US".into(),
-            latitude: 40.71,
-            longitude: -74.01,
-        },
-        Anchor {
             probe_id: 6118,
             city: "Chicago".into(),
             country: "US".into(),
@@ -308,13 +396,6 @@ fn fallback_anchors() -> Vec<Anchor> {
             longitude: -96.80,
         },
         Anchor {
-            probe_id: 6126,
-            city: "Los Angeles".into(),
-            country: "US".into(),
-            latitude: 34.05,
-            longitude: -118.24,
-        },
-        Anchor {
             probe_id: 6018,
             city: "Toronto".into(),
             country: "CA".into(),
@@ -322,39 +403,11 @@ fn fallback_anchors() -> Vec<Anchor> {
             longitude: -79.38,
         },
         Anchor {
-            probe_id: 6087,
-            city: "Tokyo".into(),
-            country: "JP".into(),
-            latitude: 35.69,
-            longitude: 139.69,
-        },
-        Anchor {
-            probe_id: 6217,
-            city: "Singapore".into(),
-            country: "SG".into(),
-            latitude: 1.35,
-            longitude: 103.82,
-        },
-        Anchor {
             probe_id: 6240,
             city: "Hong Kong".into(),
             country: "HK".into(),
             latitude: 22.32,
             longitude: 114.17,
-        },
-        Anchor {
-            probe_id: 6075,
-            city: "Sydney".into(),
-            country: "AU".into(),
-            latitude: -33.87,
-            longitude: 151.21,
-        },
-        Anchor {
-            probe_id: 6191,
-            city: "São Paulo".into(),
-            country: "BR".into(),
-            latitude: -23.55,
-            longitude: -46.63,
         },
     ]
 }
@@ -473,6 +526,69 @@ mod tests {
             // When — 100 km around Paris
             let s = r.select_within_radius(48.85, 2.35, 100.0, 5);
             // Then
+            assert!(s.is_empty());
+        }
+    }
+
+    mod select_for_narrowing {
+        use std::collections::BTreeSet;
+
+        use super::*;
+
+        #[test]
+        fn should_seed_from_closest_to_centre_so_disc_clusters_around_best() {
+            // Given — when narrowing from LA (best probe at 62 ms ≈ 6200 km
+            // upper bound), we want the next pass to actually pick probes
+            // INSIDE NA — Toronto, NY, Chicago, Dallas — not the same global
+            // spread that pass 0 would re-pick.
+            let r = registry(vec![
+                anchor(1, "New York", "US", 40.71, -74.01),
+                anchor(2, "Sydney", "AU", -33.87, 151.21),
+                anchor(3, "Tokyo", "JP", 35.69, 139.69),
+                anchor(4, "Sao Paulo", "BR", -23.55, -46.63),
+                anchor(5, "Frankfurt", "DE", 50.11, 8.68),
+                anchor(6, "Los Angeles", "US", 34.05, -118.24),
+                anchor(7, "Toronto", "CA", 43.65, -79.38),
+                anchor(8, "Chicago", "US", 41.85, -87.65),
+                anchor(9, "Dallas", "US", 32.78, -96.80),
+            ]);
+            // 5000 km radius around LA — captures NA, excludes Sydney/Tokyo/SP/Frankfurt.
+            let exclude: BTreeSet<String> = BTreeSet::new();
+            let s = r.select_for_narrowing(34.05, -118.24, 5000.0, 5, &exclude);
+            let cities: Vec<&str> = s.iter().map(|a| a.city.as_str()).collect();
+            // First pick must be the closest to LA (which is LA itself — 0 km).
+            assert_eq!(cities[0], "Los Angeles");
+            // Sydney/Tokyo/SP/Frankfurt are all >5000 km from LA → excluded.
+            assert!(!cities.contains(&"Sydney"));
+            assert!(!cities.contains(&"Tokyo"));
+            assert!(!cities.contains(&"Frankfurt"));
+        }
+
+        #[test]
+        fn should_exclude_already_used_cities() {
+            // Given — pass 0 already pinged NY. Pass 1 narrowing from a
+            // centre near NY should NOT pick NY again.
+            let r = registry(vec![
+                anchor(1, "New York", "US", 40.71, -74.01),
+                anchor(2, "Toronto", "CA", 43.65, -79.38),
+                anchor(3, "Boston", "US", 42.36, -71.06),
+            ]);
+            let mut exclude: BTreeSet<String> = BTreeSet::new();
+            exclude.insert("new york".into());
+            let s = r.select_for_narrowing(40.71, -74.01, 1000.0, 3, &exclude);
+            let cities: Vec<&str> = s.iter().map(|a| a.city.as_str()).collect();
+            assert!(!cities.contains(&"New York"));
+            assert!(cities.contains(&"Toronto"));
+            assert!(cities.contains(&"Boston"));
+        }
+
+        #[test]
+        fn should_return_empty_when_all_in_radius_excluded() {
+            // Given — only one anchor in radius, and it's excluded.
+            let r = registry(vec![anchor(1, "New York", "US", 40.71, -74.01)]);
+            let mut exclude: BTreeSet<String> = BTreeSet::new();
+            exclude.insert("new york".into());
+            let s = r.select_for_narrowing(40.71, -74.01, 1000.0, 5, &exclude);
             assert!(s.is_empty());
         }
     }

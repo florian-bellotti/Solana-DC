@@ -81,6 +81,7 @@ impl Enricher for CloudRangesEnricher {
                 provider: e.provider.clone(),
                 region: e.region.clone(),
                 cidr: e.cidr,
+                ip_role: None,
             })
             .collect()
     }

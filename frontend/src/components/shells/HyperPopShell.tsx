@@ -27,14 +27,13 @@ export function HyperPopShell({
 }: ShellProps) {
   const topDC = stats.topDatacenters.slice(0, 8);
   const topCum = topDC.reduce((s, d) => s + d.stakeShare, 0);
+  const allSorted = [...validators].sort((a, b) => b.stake_lamports - a.stake_lamports);
   const date = latestScan
     ? new Date(latestScan.finished_at ?? latestScan.started_at).toUTCString().slice(5, 16)
     : "LIVE";
 
   return (
     <main className="relative w-full overflow-hidden">
-      <TopMarquee />
-
       <div
         aria-hidden
         className="pointer-events-none fixed left-2 top-1/2 z-30 hidden -translate-y-1/2 -rotate-90 origin-center md:block"
@@ -46,7 +45,7 @@ export function HyperPopShell({
           fontSize: 12,
         }}
       >
-        LIVE FROM SOLANA · {date}
+        SOLANA VALIDATOR ATLAS · SCANNED {date}
       </div>
 
       <div className="mx-auto flex max-w-[1280px] flex-col gap-12 px-6 pb-32 pt-20">
@@ -60,7 +59,7 @@ export function HyperPopShell({
               borderColor: "var(--fg)",
             }}
           >
-            HFT colocation · {date}
+            Validator infrastructure · {date}
           </span>
           <h1
             className="vm-display"
@@ -72,22 +71,24 @@ export function HyperPopShell({
               color: "var(--fg)",
             }}
           >
-            <span style={{ color: "var(--accent)" }}>BLOCKS</span>
+            <span style={{ color: "var(--accent)" }}>EVERY</span>
             <br />
-            GO FAST.<br />
+            VALIDATOR.<br />
             <span
               className="inline-block rotate-[-2deg]"
               style={{ background: "var(--accent-2)", color: "var(--fg)", padding: "0 .12em" }}
             >
-              SIT CLOSER.
+              LOCATED.
             </span>
           </h1>
           <p
             className="mt-8 max-w-[60ch] text-base md:text-lg"
             style={{ color: "var(--fg-muted)" }}
           >
-            Stake = leader slots. Click the map, see how much stake sits within your latency
-            budget. The closer you sit, the more blocks land first on your wire.
+            Solana mainnet validators, traced to their physical datacenter.
+            Stake share equals leader-slot probability — drop a pin on the
+            map and see how much stake sits within 100, 500, 1 000 and 3 000
+            km of your point.
           </p>
         </section>
 
@@ -98,28 +99,28 @@ export function HyperPopShell({
             bg="var(--accent)"
             fg="var(--accent-fg)"
             headline={formatPct(stats.stakeShareByTier.datacenter)}
-            label="STAKE @ DC"
+            label="RACK-PRECISE %"
           />
           <PopCard
             rotate={2}
             bg="var(--accent-2)"
             fg="var(--fg)"
             headline={formatSolShort(stats.totalSol)}
-            label="SOL STACKED"
+            label="SOL STAKED"
           />
           <PopCard
             rotate={-2}
             bg="var(--fg)"
             fg="var(--bg)"
             headline={formatNumber(stats.uniqueDatacenters)}
-            label="PINPOINTED DCs"
+            label="DATACENTERS"
           />
           <PopCard
             rotate={3}
             bg="var(--accent)"
             fg="var(--accent-fg)"
             headline={topDC[0] ? formatPct(topDC[0].stakeShare) : "—"}
-            label={topDC[0]?.city?.toUpperCase() ?? "TOP CITY"}
+            label={topDC[0]?.city?.toUpperCase() ?? "LARGEST FACILITY"}
           />
         </section>
 
@@ -136,7 +137,7 @@ export function HyperPopShell({
             className="vm-display mb-3 text-2xl font-black uppercase"
             style={{ color: "var(--fg)", letterSpacing: "-0.03em" }}
           >
-            Pick your fighters
+            Filter validators
           </h3>
           <Filters countries={countries} initial={{ country: filters.country, tier: filters.tier }} />
         </section>
@@ -151,17 +152,7 @@ export function HyperPopShell({
               borderColor: "var(--fg)",
             }}
           >
-            ★ click anywhere ★
-          </span>
-          <span
-            className="vm-display absolute -bottom-4 left-6 z-10 inline-block rotate-[-3deg] rounded-full border-4 px-4 py-1 text-sm font-black uppercase"
-            style={{
-              background: "var(--fg)",
-              color: "var(--bg)",
-              borderColor: "var(--accent)",
-            }}
-          >
-            test a colo
+★ DROP A PIN ★
           </span>
           <div
             className="overflow-hidden rounded-[32px] border-[6px]"
@@ -196,7 +187,7 @@ export function HyperPopShell({
             >
               <span style={{ color: "var(--accent)" }}>FROM HERE.</span>
               <br />
-              YOU REACH —
+              STAKE WITHIN —
             </h2>
             <div className="grid grid-cols-2 gap-6 md:grid-cols-4">
               {analysis.bands.map((band, idx) => (
@@ -242,7 +233,7 @@ export function HyperPopShell({
                 color: "var(--fg)",
               }}
             >
-              <span style={{ color: "var(--accent-2)" }}>NEAREST.</span> 8 STAKERS.
+              <span style={{ color: "var(--accent-2)" }}>NEAREST.</span> 8 VALIDATORS.
             </h3>
             <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
               {analysis.nearest.slice(0, 8).map((n, idx) => {
@@ -338,55 +329,136 @@ export function HyperPopShell({
             of {formatNumber(total)} validators · sniffed {date}
           </p>
         </section>
-      </div>
 
-      <BottomMarquee />
+        {/* ───── ALL VALIDATORS — full ranked list ───── */}
+        <section>
+          <h2
+            className="vm-display mb-6"
+            style={{
+              fontSize: "clamp(48px, 8vw, 96px)",
+              lineHeight: 0.92,
+              fontWeight: 900,
+              letterSpacing: "-0.05em",
+              color: "var(--fg)",
+            }}
+          >
+            <span style={{ color: "var(--accent)" }}>ALL.</span>
+            <br />
+            {formatNumber(allSorted.length)} STAKERS.
+          </h2>
+          <p className="mb-5 text-base" style={{ color: "var(--fg-muted)" }}>
+            Every mainnet validator, sorted by stake share. Click one to crack its card.
+          </p>
+          <div
+            className="overflow-hidden rounded-[28px] border-4"
+            style={{
+              background: "var(--bg-elevated)",
+              borderColor: "var(--fg)",
+              boxShadow: "8px 8px 0 var(--accent-2)",
+            }}
+          >
+            <ul>
+              {allSorted.map((v, idx) => (
+                <PopValidatorRow
+                  key={v.pubkey}
+                  rank={idx + 1}
+                  validator={v}
+                  totalSol={stats.totalSol}
+                  isSelected={selectedPubkey === v.pubkey}
+                  onPick={() => onSelect(v)}
+                />
+              ))}
+            </ul>
+          </div>
+        </section>
+      </div>
     </main>
   );
 }
 
-function TopMarquee() {
-  const text = "STAKE → SLOTS → BLOCKS → COLO · ";
+function PopValidatorRow({
+  rank,
+  validator,
+  totalSol,
+  isSelected,
+  onPick,
+}: {
+  rank: number;
+  validator: import("@/lib/types").StoredValidator;
+  totalSol: number;
+  isSelected: boolean;
+  onPick: () => void;
+}) {
+  const sol = validator.stake_lamports / 1_000_000_000;
+  const share = totalSol > 0 ? sol / totalSol : 0;
+  const place =
+    (validator.location.datacenter?.name ??
+      [validator.location.city, validator.location.country].filter(Boolean).join(", ")) ||
+    "???";
+  const shortPK = `${validator.pubkey.slice(0, 6)}…${validator.pubkey.slice(-4)}`;
   return (
-    <div
-      className="sticky top-0 z-30 overflow-hidden border-b-4 py-2"
-      style={{
-        background: "var(--accent)",
-        color: "var(--accent-fg)",
-        borderColor: "var(--fg)",
-        fontFamily: "var(--font-display)",
-        fontWeight: 900,
-        letterSpacing: "-0.02em",
-        textTransform: "uppercase",
-      }}
-    >
-      <div className="flex whitespace-nowrap text-2xl" style={{ animation: "vm-marquee 35s linear infinite" }}>
-        <span>{text.repeat(8)}</span>
-        <span>{text.repeat(8)}</span>
-      </div>
-    </div>
-  );
-}
-
-function BottomMarquee() {
-  const text = "★ HFT COLO ATLAS ★ ";
-  return (
-    <div
-      className="fixed bottom-0 left-0 right-0 z-30 overflow-hidden border-t-4 py-2"
-      style={{
-        background: "var(--accent-2)",
-        color: "var(--fg)",
-        borderColor: "var(--fg)",
-        fontFamily: "var(--font-display)",
-        fontWeight: 900,
-        letterSpacing: "-0.02em",
-      }}
-    >
-      <div className="flex whitespace-nowrap text-xl" style={{ animation: "vm-marquee 25s linear infinite reverse" }}>
-        <span>{text.repeat(12)}</span>
-        <span>{text.repeat(12)}</span>
-      </div>
-    </div>
+    <li>
+      <button
+        type="button"
+        onClick={onPick}
+        className="grid w-full grid-cols-[56px_140px_1fr_120px_120px] items-center gap-4 border-b-2 px-5 py-3 text-left transition hover:opacity-80"
+        style={{
+          borderColor: "var(--fg)",
+          background: isSelected ? "var(--accent)" : "transparent",
+          color: isSelected ? "var(--accent-fg)" : "var(--fg)",
+        }}
+      >
+        <span
+          className="vm-display"
+          style={{
+            fontSize: 22,
+            lineHeight: 1,
+            fontWeight: 900,
+            letterSpacing: "-0.03em",
+            color: "var(--fg)",
+          }}
+        >
+          #{String(rank).padStart(3, "0")}
+        </span>
+        <span
+          className="text-xs tabular-nums"
+          style={{ fontFamily: "var(--font-mono)", opacity: 0.85 }}
+          title={validator.pubkey}
+        >
+          {shortPK}
+        </span>
+        <div className="min-w-0 flex flex-col">
+          <span
+            className="vm-display truncate text-base font-black uppercase"
+            style={{ letterSpacing: "-0.025em" }}
+          >
+            {place}
+          </span>
+          <span className="text-[10px] font-black uppercase" style={{ opacity: 0.6 }}>
+            {validator.confidence.tier}
+            {validator.location.asn ? ` · AS${validator.location.asn.number}` : ""}
+            {validator.delinquent ? " · DEAD" : ""}
+          </span>
+        </div>
+        <span
+          className="vm-display text-right tabular-nums"
+          style={{
+            color: isSelected ? "var(--accent-fg)" : "var(--accent)",
+            fontSize: 22,
+            letterSpacing: "-0.04em",
+            fontWeight: 900,
+          }}
+        >
+          {`${(share * 100).toFixed(4)}%`}
+        </span>
+        <span
+          className="text-xs font-bold tabular-nums"
+          style={{ fontFamily: "var(--font-mono)", opacity: 0.85 }}
+        >
+          {sol >= 1_000_000 ? `${(sol / 1_000_000).toFixed(2)}M` : sol >= 1_000 ? `${(sol / 1_000).toFixed(1)}k` : sol.toFixed(0)} SOL
+        </span>
+      </button>
+    </li>
   );
 }
 

@@ -1,5 +1,5 @@
 import type { ValidatorStats, NearestValidator, CoverageBand } from "@/lib/stats";
-import type { ConfidenceTier, CountryCount, ScanRun, StoredValidator } from "@/lib/types";
+import type { ConfidenceTier, CountryCount, ProviderStake, ScanRun, StoredValidator } from "@/lib/types";
 
 export interface ColocationCandidate {
   lat: number;
@@ -16,6 +16,8 @@ export interface ShellProps {
   validators: StoredValidator[];
   total: number;
   countries: CountryCount[];
+  providers: ProviderStake[];
+  totalProviderStakeLamports: number;
   latestScan: ScanRun | null;
   backendError: string | null;
   filters: { country?: string; tier?: ConfidenceTier };

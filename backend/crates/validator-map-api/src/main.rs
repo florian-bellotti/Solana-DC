@@ -13,7 +13,7 @@ use tower_http::trace::TraceLayer;
 use tracing_subscriber::EnvFilter;
 use validator_map_common::{ConfidenceTier, ScanRun};
 use validator_map_pipeline::Configuration;
-use validator_map_storage::{CountryCount, Database, ScanRunRepo, StoredValidator, ValidatorListQuery, ValidatorRepo};
+use validator_map_storage::{CountryCount, Database, ProviderStake, ScanRunRepo, StoredValidator, ValidatorListQuery, ValidatorRepo};
 
 #[derive(Parser, Debug)]
 #[command(name = "validator-map-api", about = "Internal HTTP API consumed by the Next.js server")]
@@ -48,6 +48,7 @@ async fn main() -> anyhow::Result<()> {
         .route("/v1/validators/:pubkey", get(get_validator))
         .route("/v1/scans/latest", get(latest_scan))
         .route("/v1/locations/countries", get(list_countries))
+        .route("/v1/locations/providers", get(list_providers))
         .with_state(Arc::new(state))
         .layer(TraceLayer::new_for_http());
 
@@ -98,6 +99,16 @@ struct CountryListResponse {
     items: Vec<CountryCount>,
 }
 
+#[derive(Debug, Serialize)]
+struct ProviderListResponse {
+    items: Vec<ProviderStake>,
+    /// Total staked lamports across all (delinquent=0) validators with a
+    /// known provider. Lets the frontend compute share-of-stake without
+    /// re-summing the items.
+    #[serde(with = "validator_map_common::serde_helpers::u64_as_string")]
+    total_stake_lamports: u64,
+}
+
 async fn list_validators(State(state): State<Arc<AppState>>, Query(params): Query<ListValidatorsParams>) -> Result<Json<ValidatorListResponse>, ApiError> {
     let tier = match params.tier.as_deref().filter(|s| !s.is_empty()) {
         Some(s) => Some(
@@ -126,6 +137,13 @@ async fn list_countries(State(state): State<Arc<AppState>>) -> Result<Json<Count
     let repo = ValidatorRepo::new(&state.db);
     let items = repo.countries().await.map_err(ApiError::from_internal)?;
     Ok(Json(CountryListResponse { items }))
+}
+
+async fn list_providers(State(state): State<Arc<AppState>>) -> Result<Json<ProviderListResponse>, ApiError> {
+    let repo = ValidatorRepo::new(&state.db);
+    let items = repo.providers().await.map_err(ApiError::from_internal)?;
+    let total_stake_lamports = items.iter().map(|p| p.stake_lamports).sum();
+    Ok(Json(ProviderListResponse { items, total_stake_lamports }))
 }
 
 async fn get_validator(State(state): State<Arc<AppState>>, Path(pubkey): Path<String>) -> Result<Json<StoredValidator>, ApiError> {

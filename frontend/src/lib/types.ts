@@ -19,6 +19,15 @@ export interface Facility {
   longitude: number | null;
 }
 
+export interface SplitDeployment {
+  gossip_city: string | null;
+  gossip_country: string | null;
+  tpu_city: string | null;
+  tpu_country: string | null;
+  rpc_city: string | null;
+  rpc_country: string | null;
+}
+
 export interface Location {
   datacenter: Facility | null;
   city: string | null;
@@ -26,6 +35,21 @@ export interface Location {
   asn: Asn | null;
   latitude: number | null;
   longitude: number | null;
+  split_deployment: SplitDeployment | null;
+}
+
+export type IpRole = "gossip" | "tpu" | "rpc";
+
+/// Single active-ping result. Source distinguishes RIPE Atlas vs Globalping.
+export interface ActivePingLatency {
+  type: "active_ping_latency";
+  source: string;
+  probe_id: number;
+  probe_city: string | null;
+  probe_country: string | null;
+  probe_latitude: number | null;
+  probe_longitude: number | null;
+  rtt_ms: number;
 }
 
 export interface Confidence {
@@ -70,4 +94,16 @@ export interface CountryCount {
 
 export interface CountryListResponse {
   items: CountryCount[];
+}
+
+export interface ProviderStake {
+  provider: string;
+  validators: number;
+  /// Lamports — backend serializes as a string for JS safe-integer reasons.
+  stake_lamports: number;
+}
+
+export interface ProviderListResponse {
+  items: ProviderStake[];
+  total_stake_lamports: number;
 }

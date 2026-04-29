@@ -36,6 +36,14 @@ impl AdaptiveResult {
 /// Light in fibre travels at ~⅔c. RTT covers a round-trip, so dividing by 2
 /// gives the one-way; we then multiply by speed.
 const KM_PER_MS_ONE_WAY: f64 = 100.0;
+
+/// Hard cap on the narrowing radius. Without this, a pass-0 best of e.g.
+/// 60 ms × 100 × 2 safety = 12000 km radius covers the whole planet, so
+/// `select_for_narrowing` re-picks the same globally-spread set as pass 0
+/// and the loop converges in place. Capping at 5000 km (~one continent
+/// span) forces meaningful narrowing even when pass 0 found no nearby
+/// probe.
+pub const MAX_NARROW_RADIUS_KM: f64 = 5_000.0;
 /// Credits charged per probe for a one-off ping with 3 packets. RIPE bills
 /// 2 credits per packet per probe-result; our `create_one_off_ping` requests
 /// 3 packets, so 6 credits per probe. (Confirmed against the live API:
@@ -60,6 +68,10 @@ pub async fn adaptive_locate(
     let mut credits_used: u64 = 0;
     let mut best_rtt_so_far: Option<f64> = None;
     let mut center: Option<(f64, f64)> = None;
+    // Cities already pinged across previous passes — excluded from
+    // subsequent selections so we don't waste a probe re-pinging the same
+    // metro that we already have an RTT for.
+    let mut used_cities: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
 
     for pass_idx in 0..config.max_passes {
         let probes: Vec<Anchor> = if pass_idx == 0 {
@@ -67,8 +79,8 @@ pub async fn adaptive_locate(
         } else {
             let Some((lat, lon)) = center else { break };
             let Some(rtt) = best_rtt_so_far else { break };
-            let radius_km = (rtt * KM_PER_MS_ONE_WAY * config.narrow_safety_factor).max(50.0);
-            registry.select_within_radius(lat, lon, radius_km, config.probes_per_pass).into_iter().cloned().collect()
+            let radius_km = (rtt * KM_PER_MS_ONE_WAY * config.narrow_safety_factor).max(50.0).min(MAX_NARROW_RADIUS_KM);
+            registry.select_for_narrowing(lat, lon, radius_km, config.probes_per_pass, &used_cities).into_iter().cloned().collect()
         };
 
         if probes.is_empty() {
@@ -98,6 +110,12 @@ pub async fn adaptive_locate(
             best_probe = ?best_id,
             "pass complete"
         );
+
+        // Track cities used so the next pass excludes them. Use lowercase
+        // to match the exclusion comparison in `select_for_narrowing`.
+        for p in &probes {
+            used_cities.insert(p.city.to_lowercase());
+        }
 
         let pass = Pass {
             probes,
@@ -134,7 +152,8 @@ fn build_signals(probes: &[Anchor], results: &[super::ripe_atlas::PingResult]) -
         .filter_map(|r| {
             let probe = probes.iter().find(|p| p.probe_id == r.probe_id)?;
             let rtt = r.rtt_ms?;
-            Some(Signal::RipeAtlasLatency {
+            Some(Signal::ActivePingLatency {
+                source: "ripe_atlas".into(),
                 probe_id: probe.probe_id,
                 probe_city: Some(probe.city.clone()),
                 probe_country: Some(probe.country.clone()),
@@ -150,7 +169,7 @@ fn best_in_signals(signals: &[Signal]) -> (Option<f64>, Option<u64>, Option<f64>
     signals
         .iter()
         .filter_map(|s| match s {
-            Signal::RipeAtlasLatency {
+            Signal::ActivePingLatency {
                 rtt_ms,
                 probe_id,
                 probe_latitude,
@@ -181,7 +200,8 @@ mod tests {
 
     fn make_signal(id: u64, rtt: f64) -> Signal {
         let a = make_anchor(id);
-        Signal::RipeAtlasLatency {
+        Signal::ActivePingLatency {
+            source: "ripe_atlas".into(),
             probe_id: a.probe_id,
             probe_city: Some(a.city),
             probe_country: Some(a.country),
@@ -206,9 +226,9 @@ mod tests {
         }
 
         #[test]
-        fn should_return_none_when_no_ripe_signals() {
+        fn should_return_none_when_no_active_ping_signals() {
             // Given
-            let signals = vec![Signal::Rdns { hostname: "x".into() }];
+            let signals = vec![Signal::Rdns { hostname: "x".into(), ip_role: None }];
             // When
             let (rtt, id, _, _) = best_in_signals(&signals);
             // Then

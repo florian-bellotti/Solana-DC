@@ -7,16 +7,10 @@
 export type DecorationKey = never;
 
 export type MarkerStyle =
-  | "outline"      // crimson-mono: minimal red ring
-  | "ring-pulse"   // validator-vinny: soft animated halo
   | "star"         // hyper-pop: pop-art star
   | "circle-fill"; // grid-modular: solid disc with halo ring
 
-export type ThemeCategory =
-  | "Monochromatic Minimalism"
-  | "Playful Friendliness"
-  | "Expressive Chromatype"
-  | "Digital Geometry";
+export type ThemeCategory = "Expressive Chromatype" | "Digital Geometry";
 
 export interface ThemeDef {
   slug: string;
@@ -32,40 +26,30 @@ export interface ThemeDef {
 export const THEMES: ThemeDef[] = [
   {
     slug: "grid-modular",
-    label: "Modular",
+    label: "Bento",
     category: "Digital Geometry",
-    tagline: "Bento of bold colored cells with geometric decorations.",
-    swatch: ["#7c75ff", "#ff5e3a", "#ffd84d"],
+    tagline: "Bright yellow + cobalt + mint, dot textures, bold black bento.",
+    swatch: ["#facc15", "#1e40af", "#10b981"],
     decorations: [],
     markerStyle: "circle-fill",
-    isLight: true,
-  },
-  {
-    slug: "crimson-mono",
-    label: "Crimson Mono",
-    category: "Monochromatic Minimalism",
-    tagline: "Editorial atlas, oversized typography, one bold red.",
-    swatch: ["#ffffff", "#dc2626", "#0a0a0a"],
-    decorations: [],
-    markerStyle: "outline",
-    isLight: true,
-  },
-  {
-    slug: "companion",
-    label: "Companion",
-    category: "Playful Friendliness",
-    tagline: "Phantom-style: serif headlines, ghost watermarks, lavender + gold.",
-    swatch: ["#f3e8ff", "#7c3aed", "#f59e0b"],
-    decorations: [],
-    markerStyle: "ring-pulse",
     isLight: true,
   },
   {
     slug: "hyper-pop",
     label: "Hyper Pop",
     category: "Expressive Chromatype",
-    tagline: "Electric cyan + acid lime + tangerine, brutalist 96pt headlines.",
-    swatch: ["#fff7ed", "#06b6d4", "#84cc16"],
+    tagline: "Brat lime + butter yellow + ink black, brutalist 96pt headlines.",
+    swatch: ["#84cc16", "#fde047", "#0a0a0a"],
+    decorations: [],
+    markerStyle: "star",
+    isLight: true,
+  },
+  {
+    slug: "solana",
+    label: "Solana",
+    category: "Expressive Chromatype",
+    tagline: "Foundation brand purple + mint + ink black, Hyper Pop layout.",
+    swatch: ["#9945ff", "#14f195", "#dc1fff"],
     decorations: [],
     markerStyle: "star",
     isLight: true,

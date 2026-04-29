@@ -14,6 +14,8 @@ pub struct Configuration {
     pub rdap: RdapConfig,
     pub geoip: GeoIpConfig,
     pub ripe_atlas: RipeAtlasConfig,
+    #[serde(default)]
+    pub globalping: GlobalpingConfig,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -74,6 +76,45 @@ pub struct RipeAtlasConfig {
     /// TTL on the cached anchor list (seconds). Anchors don't move daily;
     /// 7 days is a sensible default.
     pub anchors_cache_ttl_seconds: u64,
+}
+
+/// Globalping is an alternative active-ping backend (https://globalping.io).
+/// Free, no per-measurement credits required for the volumes we ping at —
+/// the rate limit is 500 measurements/hr per authenticated user. Probe
+/// selection is by location query, not by stable probe ID, so we reuse the
+/// `AnchorRegistry` purely as a curated list of cities to query against.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct GlobalpingConfig {
+    pub base_url: String,
+    /// Override via env var `APP_GLOBALPING_API_KEY`.
+    pub api_key: Option<String>,
+    /// Hard cap on probe-pings consumed in one disambiguate run. Globalping
+    /// doesn't bill credits the way RIPE Atlas does, but rate-limits at
+    /// 500/hr — keeping a budget protects us from accidentally blowing
+    /// through it on a large `--limit`.
+    pub max_probes_per_run: u64,
+    pub probes_per_pass: usize,
+    pub max_passes: usize,
+    pub min_rtt_to_stop_ms: f64,
+    pub narrow_safety_factor: f64,
+    pub measurement_timeout_seconds: u64,
+    pub packets: u8,
+}
+
+impl Default for GlobalpingConfig {
+    fn default() -> Self {
+        Self {
+            base_url: "https://api.globalping.io/v1".into(),
+            api_key: None,
+            max_probes_per_run: 500,
+            probes_per_pass: 5,
+            max_passes: 3,
+            min_rtt_to_stop_ms: 0.5,
+            narrow_safety_factor: 2.0,
+            measurement_timeout_seconds: 60,
+            packets: 4,
+        }
+    }
 }
 
 impl Configuration {

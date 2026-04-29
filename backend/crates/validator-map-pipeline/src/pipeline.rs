@@ -31,13 +31,13 @@ impl Pipeline {
     }
 
     pub async fn resolve(&self, validator: Validator) -> Resolution {
-        let signals = self.enrichers.run(&validator).await;
-        let (location, confidence) = self.resolver.resolve(&validator, &signals);
+        let by_role = self.enrichers.run_per_role(&validator).await;
+        let (location, confidence) = self.resolver.resolve_by_role(&validator, &by_role);
         Resolution {
             validator,
             location,
             confidence,
-            signals,
+            signals: by_role.flatten(),
             resolved_at: Utc::now(),
         }
     }

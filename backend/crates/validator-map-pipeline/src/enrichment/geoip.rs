@@ -42,6 +42,7 @@ impl Enricher for GeoIpEnricher {
                 country,
                 latitude,
                 longitude,
+                ip_role: None,
             });
         }
 

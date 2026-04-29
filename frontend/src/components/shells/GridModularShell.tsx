@@ -1,34 +1,36 @@
 "use client";
 
-import { Filters } from "../Filters";
-import { WorldMap } from "../WorldMap";
+import { ClusterWorldMap } from "../ClusterWorldMap";
 import {
   approxLatencyMs,
   formatKm,
   formatNumber,
   formatPct,
+  formatPlace,
   formatSolShort,
 } from "@/lib/stats";
 import type { CoverageBand, DatacenterRollup, NearestValidator } from "@/lib/stats";
 import type { ShellProps } from "./types";
-import type { StoredValidator } from "@/lib/types";
+import type { ProviderStake, StoredValidator } from "@/lib/types";
 
 const LAMPORTS_PER_SOL = 1_000_000_000;
 
-const ACCENTS = [
-  "var(--accent)",   // lilac
-  "var(--accent-2)", // peach
-  "var(--accent-3)", // butter
-  "var(--accent-4)", // sky
-  "var(--accent-5)", // mint
+// 5 swatches that recur across the bento. Order matters — the first cell of any
+// list gets index 0.
+const SWATCHES = [
+  { bg: "var(--accent)",   fg: "#0a0a0a" }, // bright yellow
+  { bg: "var(--accent-2)", fg: "#ffffff" }, // cobalt blue
+  { bg: "var(--accent-3)", fg: "#0a0a0a" }, // mint
+  { bg: "var(--accent-4)", fg: "#0a0a0a" }, // tangerine
+  { bg: "#0a0a0a",         fg: "#facc15" }, // black-on-yellow
 ] as const;
-
-const ACCENT_FG = ["#ffffff", "#ffffff", "#0f1023", "#0f1023", "#0f1023"] as const;
 
 export function GridModularShell({
   validators,
   total,
   countries,
+  providers,
+  totalProviderStakeLamports,
   filters,
   latestScan,
   backendError,
@@ -40,6 +42,7 @@ export function GridModularShell({
   selectedPubkey,
 }: ShellProps) {
   const topDC = stats.topDatacenters.slice(0, 9);
+  const topProviders = providers.slice(0, 6);
   const cumulativeAt: number[] = [];
   topDC.reduce((acc, d) => {
     const next = acc + d.stakeShare;
@@ -48,9 +51,7 @@ export function GridModularShell({
   }, 0);
   const topCum = cumulativeAt[cumulativeAt.length - 1] ?? 0;
 
-  const top12Validators = [...validators]
-    .sort((a, b) => b.stake_lamports - a.stake_lamports)
-    .slice(0, 12);
+  const allSorted = [...validators].sort((a, b) => b.stake_lamports - a.stake_lamports);
 
   const date = latestScan
     ? new Date(latestScan.finished_at ?? latestScan.started_at).toISOString().slice(0, 10)
@@ -58,54 +59,71 @@ export function GridModularShell({
 
   return (
     <main
-      className="mx-auto flex w-full max-w-[1200px] flex-col gap-6 px-6 pb-24 pt-10"
+      className="mx-auto flex w-full max-w-[1240px] flex-col gap-5 px-6 pb-24 pt-10"
       style={{ color: "var(--fg)" }}
     >
       {/* Top bar */}
-      <div className="flex flex-wrap items-baseline justify-between gap-3 px-1 text-[11px] uppercase tracking-[0.2em]">
-        <span style={{ color: "var(--fg)", fontWeight: 600 }}>validator-map</span>
-        <span style={{ color: "var(--fg-muted)" }}>HFT colocation atlas · {date}</span>
-        <span style={{ color: backendError ? "var(--danger)" : "var(--accent-5)" }}>
-          {backendError ? "BACKEND ERR" : "● live"}
+      <div className="flex flex-wrap items-baseline justify-between gap-3 px-1 text-[11px] font-bold uppercase tracking-[0.18em]">
+        <span style={{ color: "var(--fg)" }}>validator-map</span>
+        <span style={{ color: "var(--fg-muted)" }}>Solana validator infrastructure</span>
+        <span
+          className="inline-flex items-center gap-1.5"
+          style={{ color: backendError ? "var(--danger)" : "var(--fg-muted)" }}
+          title={backendError ? backendError : `Last scan ${date}`}
+        >
+          <span
+            className="inline-block h-2 w-2 rounded-full"
+            style={{ background: backendError ? "var(--danger)" : "var(--accent-3)" }}
+          />
+          {backendError ? "Backend error" : `Scanned ${date}`}
         </span>
       </div>
 
-      {/* ───── HERO BENTO ───── */}
-      <section className="grid grid-cols-12 gap-4">
-        {/* Headline cell — spans 7 cols on desktop */}
-        <Cell className="col-span-12 md:col-span-7 md:row-span-2" tone="cream" minH={420}>
-          <Arc corner="br" size={260} color="var(--accent)" opacity={0.25} />
-          <Arc corner="tl" size={120} color="var(--accent-2)" opacity={0.55} />
+      {/* ───── HERO BENTO ─────
+          Two columns at md+: headline on the left (full height), and a
+          stack of "SOL staked" + "Stake located" on the right. Headline
+          row-spans 2 so the right column splits evenly. */}
+      <section className="grid grid-cols-12 grid-rows-[auto] gap-4 md:grid-rows-[1fr_1fr]">
+        {/* Headline — left column, spans both rows on md+. Its minH drives
+            the row heights, so the right column lands flush at the bottom. */}
+        <Cell className="col-span-12 md:col-span-7 md:row-span-2" tone="cream" minH={460}>
+          <DotPattern color="var(--fg)" opacity={0.08} corner="br" size={220} />
           <div className="relative z-10 flex h-full flex-col justify-between">
-            <div className="flex items-center gap-2 text-[11px] uppercase tracking-[0.25em]" style={{ color: "var(--fg-muted)" }}>
-              <Pip color="var(--accent-2)" />
-              <span>Solana mainnet · stake-weighted</span>
-            </div>
             <h1
               className="vm-display"
               style={{
-                fontSize: "clamp(48px, 7vw, 92px)",
-                lineHeight: 0.92,
-                fontWeight: 700,
-                letterSpacing: "-0.045em",
+                fontSize: "clamp(56px, 8.4vw, 124px)",
+                lineHeight: 0.88,
+                fontWeight: 800,
+                letterSpacing: "-0.05em",
+                color: "var(--fg)",
               }}
             >
-              Pinpoint the<br />
-              <span style={{ color: "var(--accent)" }}>blocks</span>.<br />
-              Sit in the room.
+              Find<br />
+              your spot<br />
+              <span
+                className="inline-block px-2"
+                style={{
+                  background: "var(--accent)",
+                  color: "var(--accent-fg)",
+                  marginLeft: "-0.5rem",
+                  paddingLeft: "0.5rem",
+                  paddingRight: "0.5rem",
+                }}
+              >
+                next to
+              </span>
+              <br />
+              the stake
             </h1>
-            <p className="max-w-[40ch] text-sm" style={{ color: "var(--fg-muted)" }}>
-              Stake share is the probability of producing the next block. Pick a colocation
-              and we measure what you reach within 100, 500, 1000, 3000 km.
-            </p>
           </div>
         </Cell>
 
-        {/* SOL total */}
-        <Cell className="col-span-6 md:col-span-5" tone="peach" minH={200}>
-          <Arc corner="br" size={140} color="#ffffff" opacity={0.3} />
+        {/* SOL total — yellow cell */}
+        <Cell className="col-span-6 md:col-span-5" tone="yellow">
+          <DotPattern color="#0a0a0a" opacity={0.12} corner="br" size={140} />
           <div className="relative z-10 flex h-full flex-col justify-between">
-            <span className="text-[11px] uppercase tracking-[0.25em]" style={{ color: "rgba(255,255,255,0.85)" }}>
+            <span className="text-[11px] font-bold uppercase tracking-[0.2em]" style={{ color: "var(--accent-fg)" }}>
               SOL staked
             </span>
             <div>
@@ -114,27 +132,27 @@ export function GridModularShell({
                 style={{
                   fontSize: "clamp(56px, 7vw, 96px)",
                   lineHeight: 0.95,
-                  fontWeight: 700,
+                  fontWeight: 800,
                   letterSpacing: "-0.05em",
-                  color: "#ffffff",
+                  color: "var(--accent-fg)",
                   whiteSpace: "nowrap",
                 }}
               >
                 {formatSolShort(stats.totalSol)}
               </span>
-              <div className="mt-1 text-xs" style={{ color: "rgba(255,255,255,0.85)" }}>
+              <div className="mt-1 text-xs font-semibold" style={{ color: "var(--accent-fg)" }}>
                 across {formatNumber(stats.total)} validators
               </div>
             </div>
           </div>
         </Cell>
 
-        {/* Pinpointable stake */}
-        <Cell className="col-span-6 md:col-span-5" tone="lilac" minH={200}>
-          <RingAccent value={stats.stakeShareByTier.datacenter} color="#ffffff" />
+        {/* Pinpointable — cobalt cell */}
+        <Cell className="col-span-6 md:col-span-5" tone="cobalt">
+          <RingChart value={stats.stakeShareByTier.datacenter} color="#ffffff" />
           <div className="relative z-10 flex h-full flex-col justify-between">
-            <span className="text-[11px] uppercase tracking-[0.25em]" style={{ color: "rgba(255,255,255,0.85)" }}>
-              Pinpointable stake
+            <span className="text-[11px] font-bold uppercase tracking-[0.2em]" style={{ color: "rgba(255,255,255,0.8)" }}>
+              Stake located to a facility
             </span>
             <div>
               <span
@@ -142,7 +160,7 @@ export function GridModularShell({
                 style={{
                   fontSize: "clamp(48px, 6vw, 80px)",
                   lineHeight: 0.95,
-                  fontWeight: 700,
+                  fontWeight: 800,
                   letterSpacing: "-0.04em",
                   color: "#ffffff",
                   whiteSpace: "nowrap",
@@ -150,48 +168,47 @@ export function GridModularShell({
               >
                 {formatPct(stats.stakeShareByTier.datacenter)}
               </span>
-              <div className="mt-1 text-xs" style={{ color: "rgba(255,255,255,0.85)" }}>
-                resolved to a datacenter
+              <div className="mt-1 text-xs font-semibold" style={{ color: "rgba(255,255,255,0.85)" }}>
+                pinned to a specific datacenter
               </div>
             </div>
           </div>
         </Cell>
       </section>
 
-      {/* Smaller stat strip */}
+      {/* Smaller stat strip — two coverage tiles, two concentration tiles. */}
       <section className="grid grid-cols-2 gap-4 md:grid-cols-4">
         <SmallStat
-          label="Datacenters"
+          label="Distinct datacenters"
           value={formatNumber(stats.uniqueDatacenters)}
-          tone="butter"
+          subLabel="hosting validators"
+          tone="white"
         />
         <SmallStat
           label="Countries"
           value={formatNumber(stats.uniqueCountries)}
-          tone="sky"
+          subLabel="with at least one validator"
+          tone="white"
         />
         <SmallStat
-          label="Top facility"
+          label="Top facility holds"
           value={topDC[0] ? formatPct(topDC[0].stakeShare) : "—"}
-          subLabel={topDC[0]?.city ?? "—"}
+          subLabel={topDC[0]?.city ? `of stake · ${topDC[0].city}` : "of stake"}
           tone="mint"
         />
         <SmallStat
-          label="Top 9 cumulative"
+          label={`Top ${topDC.length} facilities hold`}
           value={formatPct(topCum)}
-          subLabel={`${topDC.length} sites`}
-          tone="cream"
+          subLabel="of stake combined"
+          tone="black"
         />
       </section>
 
-      {/* ───── MAP CELL ───── */}
+      {/* ───── MAP ───── */}
       <section>
-        <SectionHeader index={1} label="Geography" sub="Click anywhere to test as a colocation" />
+        <SectionHeader index={1} label="Geography" sub="Click a cluster to drill in · click empty space to drop a deployment pin" />
         <Cell tone="white" pad={false}>
-          <div className="border-b p-4" style={{ borderColor: "var(--border)" }}>
-            <Filters countries={countries} initial={{ country: filters.country, tier: filters.tier }} />
-          </div>
-          <WorldMap
+          <ClusterWorldMap
             validators={validators}
             onSelect={onSelect}
             selectedPubkey={selectedPubkey}
@@ -201,25 +218,24 @@ export function GridModularShell({
         </Cell>
       </section>
 
-      {/* ───── CANDIDATE COVERAGE BENTO ───── */}
+      {/* ───── COVERAGE BANDS (when pin set) ───── */}
       {analysis ? (
         <section>
           <SectionHeader
             index={2}
             label="Reach"
-            sub={`From ${analysis.candidate.lat.toFixed(2)}, ${analysis.candidate.lon.toFixed(2)}`}
-            accentColor="var(--accent-2)"
+            sub={`Stake reachable from ${analysis.candidate.lat.toFixed(2)}, ${analysis.candidate.lon.toFixed(2)}`}
           />
           <div className="grid grid-cols-2 gap-4 md:grid-cols-4">
             {analysis.bands.map((band, idx) => (
-              <BandCell key={band.km} band={band} tone={ACCENTS[idx % ACCENTS.length]} fg={ACCENT_FG[idx % ACCENT_FG.length]} />
+              <BandCell key={band.km} band={band} swatch={SWATCHES[idx % SWATCHES.length]} />
             ))}
           </div>
 
           <div className="mt-4">
             <Cell tone="white" pad={false}>
-              <div className="px-5 pt-4 pb-2 text-[11px] uppercase tracking-[0.25em]" style={{ color: "var(--fg-muted)" }}>
-                Nearest top-12 stakers
+              <div className="px-5 pt-4 pb-2 text-[11px] font-bold uppercase tracking-[0.2em]" style={{ color: "var(--fg-muted)" }}>
+                Nearest 12 validators by stake
               </div>
               <ul>
                 {analysis.nearest.map((n, idx) => (
@@ -237,27 +253,26 @@ export function GridModularShell({
         </section>
       ) : null}
 
-      {/* ───── TARGETS BENTO ───── */}
+      {/* ───── TOP FACILITIES ───── */}
       <section>
         <SectionHeader
           index={analysis ? 3 : 2}
-          label="Targets"
-          sub={`Top ${topDC.length} datacenters · ${formatPct(topCum)} of stake`}
+          label="Top facilities"
+          sub={`${topDC.length} datacenters concentrate ${formatPct(topCum)} of stake`}
         />
         <div className="grid grid-cols-12 gap-4">
           {topDC.map((dc, idx) => {
-            // Top 3 get larger cells
             const span =
               idx === 0
-                ? "col-span-12 md:col-span-6"
+                ? "col-span-12 md:col-span-7"
                 : idx === 1
-                ? "col-span-12 md:col-span-6"
+                ? "col-span-12 md:col-span-5"
                 : idx === 2
                 ? "col-span-12 md:col-span-4"
                 : idx < 5
                 ? "col-span-12 md:col-span-4"
                 : "col-span-6 md:col-span-3";
-            const tone = idx === 0 ? "lilac" : idx === 1 ? "peach" : idx === 2 ? "butter" : idx === 3 ? "sky" : idx === 4 ? "mint" : "cream";
+            const swatch = SWATCHES[idx % SWATCHES.length];
             return (
               <DatacenterCell
                 key={dc.key}
@@ -265,7 +280,7 @@ export function GridModularShell({
                 dc={dc}
                 cumulative={cumulativeAt[idx]}
                 span={span}
-                tone={tone}
+                swatch={swatch}
                 onPick={() => {
                   if (dc.latitude != null && dc.longitude != null) {
                     onCandidateChange({ lat: dc.latitude, lon: dc.longitude });
@@ -280,16 +295,20 @@ export function GridModularShell({
         </div>
       </section>
 
-      {/* ───── INDEX ───── */}
+      {topProviders.length > 0 && totalProviderStakeLamports > 0 ? (
+        <ProviderConcentration providers={topProviders} totalStakeLamports={totalProviderStakeLamports} />
+      ) : null}
+
+      {/* ───── INDEX (full) ───── */}
       <section>
         <SectionHeader
           index={analysis ? 4 : 3}
-          label="Index"
-          sub={`Top 12 of ${formatNumber(total)} validators by stake`}
+          label="All validators"
+          sub={`${formatNumber(allSorted.length)} of ${formatNumber(total)}, sorted by stake`}
         />
         <Cell tone="white" pad={false}>
           <ul>
-            {top12Validators.map((v, idx) => (
+            {allSorted.map((v, idx) => (
               <ValidatorRow
                 key={v.pubkey}
                 rank={idx + 1}
@@ -304,41 +323,41 @@ export function GridModularShell({
       </section>
 
       <footer
-        className="mt-4 flex flex-wrap items-baseline justify-between gap-3 px-1 text-[10px] uppercase tracking-[0.25em]"
+        className="mt-4 flex flex-wrap items-baseline justify-between gap-3 px-1 text-[10px] font-bold uppercase tracking-[0.2em]"
         style={{ color: "var(--fg-muted)" }}
       >
         <span>validator-map</span>
-        <span>1 ms ≈ 200 km fiber one-way</span>
-        <span>{date} · rev 2.0</span>
+        <span>1 ms ≈ 200 km of fiber, one-way</span>
+        <span>scanned {date}</span>
       </footer>
     </main>
   );
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// Cells & decorations
+// Cells
 // ─────────────────────────────────────────────────────────────────────────────
 
-type CellTone = "cream" | "white" | "lilac" | "peach" | "butter" | "sky" | "mint";
+type CellTone = "cream" | "white" | "yellow" | "cobalt" | "mint" | "tangerine" | "black";
 
 const TONE_BG: Record<CellTone, string> = {
-  cream: "#f5f3ed",
-  white: "#ffffff",
-  lilac: "var(--accent)",
-  peach: "var(--accent-2)",
-  butter: "var(--accent-3)",
-  sky: "var(--accent-4)",
-  mint: "var(--accent-5)",
+  cream: "var(--bg)",
+  white: "var(--bg-elevated)",
+  yellow: "var(--accent)",
+  cobalt: "var(--accent-2)",
+  mint: "var(--accent-3)",
+  tangerine: "var(--accent-4)",
+  black: "#0a0a0a",
 };
 
 const TONE_FG: Record<CellTone, string> = {
   cream: "var(--fg)",
   white: "var(--fg)",
-  lilac: "#ffffff",
-  peach: "#ffffff",
-  butter: "#0f1023",
-  sky: "#0f1023",
-  mint: "#0f1023",
+  yellow: "#0a0a0a",
+  cobalt: "#ffffff",
+  mint: "#0a0a0a",
+  tangerine: "#0a0a0a",
+  black: "var(--accent)",
 };
 
 function Cell({
@@ -362,7 +381,7 @@ function Cell({
         color: TONE_FG[tone],
         borderRadius: "var(--radius-lg)",
         border: tone === "white" || tone === "cream" ? "1px solid var(--border)" : "none",
-        padding: pad ? "clamp(20px, 2.5vw, 32px)" : 0,
+        padding: pad ? "clamp(20px, 2.4vw, 32px)" : 0,
         minHeight: minH,
       }}
     >
@@ -371,85 +390,88 @@ function Cell({
   );
 }
 
-function SectionHeader({
-  index,
-  label,
-  sub,
-  accentColor = "var(--accent)",
-}: {
-  index: number;
-  label: string;
-  sub: string;
-  accentColor?: string;
-}) {
+function SectionHeader({ index, label, sub }: { index: number; label: string; sub: string }) {
   return (
     <div className="mb-3 flex items-baseline gap-3 px-1">
       <span
-        className="grid h-7 w-7 place-items-center text-[11px] font-bold"
+        className="grid h-7 min-w-[28px] place-items-center px-2 text-[11px] font-bold"
         style={{
-          background: accentColor,
-          color: "#ffffff",
-          borderRadius: "9999px",
+          background: "#0a0a0a",
+          color: "var(--accent)",
+          borderRadius: "6px",
         }}
       >
         {String(index).padStart(2, "0")}
       </span>
       <h2
         className="vm-display text-2xl"
-        style={{ color: "var(--fg)", letterSpacing: "-0.025em", fontWeight: 700 }}
+        style={{ color: "var(--fg)", letterSpacing: "-0.03em", fontWeight: 800 }}
       >
         {label}
       </h2>
-      <span className="text-xs" style={{ color: "var(--fg-muted)" }}>
+      <span className="text-xs font-medium" style={{ color: "var(--fg-muted)" }}>
         — {sub}
       </span>
     </div>
   );
 }
 
-function Arc({
-  corner,
+// ─────────────────────────────────────────────────────────────────────────────
+// Decorations
+// ─────────────────────────────────────────────────────────────────────────────
+
+function DotPattern({
   size = 160,
   color,
-  opacity = 1,
+  opacity = 0.15,
+  corner,
 }: {
-  corner: "tl" | "tr" | "bl" | "br";
   size?: number;
   color: string;
   opacity?: number;
+  corner: "tl" | "tr" | "bl" | "br";
 }) {
-  const paths: Record<typeof corner, string> = {
-    tl: `M ${size},0 A ${size},${size} 0 0 0 0,${size} L 0,0 Z`,
-    tr: `M 0,0 A ${size},${size} 0 0 1 ${size},${size} L ${size},0 Z`,
-    bl: `M ${size},${size} A ${size},${size} 0 0 1 0,0 L 0,${size} Z`,
-    br: `M 0,${size} A ${size},${size} 0 0 1 ${size},0 L ${size},${size} Z`,
-  };
   const positions: Record<typeof corner, React.CSSProperties> = {
     tl: { top: 0, left: 0 },
     tr: { top: 0, right: 0 },
     bl: { bottom: 0, left: 0 },
     br: { bottom: 0, right: 0 },
   };
+  // Generate a tight grid of dots — 8 cols × 6 rows
+  const cols = 8;
+  const rows = 6;
+  const stepX = size / (cols - 1);
+  const stepY = (size * 0.75) / (rows - 1);
+  const r = Math.max(2, size / 60);
+  const dots: React.ReactElement[] = [];
+  for (let row = 0; row < rows; row++) {
+    for (let col = 0; col < cols; col++) {
+      dots.push(
+        <circle
+          key={`${row}-${col}`}
+          cx={col * stepX}
+          cy={row * stepY}
+          r={r}
+          fill={color}
+        />
+      );
+    }
+  }
   return (
     <svg
       width={size}
-      height={size}
-      viewBox={`0 0 ${size} ${size}`}
+      height={size * 0.75}
+      viewBox={`0 0 ${(cols - 1) * stepX} ${(rows - 1) * stepY}`}
       aria-hidden
       className="absolute"
       style={{ ...positions[corner], opacity, pointerEvents: "none" }}
     >
-      <path d={paths[corner]} fill={color} />
+      {dots}
     </svg>
   );
 }
 
-function Pip({ color }: { color: string }) {
-  return <span className="inline-block h-1.5 w-1.5 rounded-full" style={{ background: color }} />;
-}
-
-function RingAccent({ value, color }: { value: number; color: string }) {
-  // Decorative ring chart anchored to bottom-right of the cell.
+function RingChart({ value, color }: { value: number; color: string }) {
   const size = 140;
   const stroke = 14;
   const r = (size - stroke) / 2;
@@ -473,12 +495,16 @@ function RingAccent({ value, color }: { value: number; color: string }) {
         stroke={color}
         strokeWidth={stroke}
         strokeDasharray={`${dash} ${c}`}
-        strokeLinecap="round"
+        strokeLinecap="butt"
         transform={`rotate(-90 ${size / 2} ${size / 2})`}
       />
     </svg>
   );
 }
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Sub-components
+// ─────────────────────────────────────────────────────────────────────────────
 
 function SmallStat({
   label,
@@ -491,14 +517,22 @@ function SmallStat({
   subLabel?: string;
   tone: CellTone;
 }) {
-  const onColor = tone !== "cream" && tone !== "white";
+  // Three text-color regimes:
+  //  - light backgrounds (cream / white) → muted dark
+  //  - bright tinted backgrounds (yellow / mint / tangerine) → dark on tint
+  //  - dark background (black) → light on dark
+  const isDark = tone === "black";
+  const isLight = tone === "cream" || tone === "white";
+  const labelColor = isDark ? "rgba(255,255,255,0.7)" : isLight ? "var(--fg-muted)" : "rgba(0,0,0,0.65)";
+  const subColor = labelColor;
+  const valueColor = isDark ? "var(--accent)" : undefined;
   return (
     <Cell tone={tone} minH={140}>
-      <div className="flex h-full flex-col justify-between">
-        <span
-          className="text-[11px] uppercase tracking-[0.25em]"
-          style={{ color: onColor ? "rgba(0,0,0,0.65)" : "var(--fg-muted)" }}
-        >
+      {tone === "yellow" || tone === "mint" || tone === "tangerine" ? (
+        <DotPattern color="#0a0a0a" opacity={0.1} corner="br" size={100} />
+      ) : null}
+      <div className="relative z-10 flex h-full flex-col justify-between">
+        <span className="text-[11px] font-bold uppercase tracking-[0.2em]" style={{ color: labelColor }}>
           {label}
         </span>
         <div>
@@ -506,19 +540,17 @@ function SmallStat({
             className="vm-display"
             style={{
               fontSize: "clamp(32px, 4vw, 48px)",
-              fontWeight: 700,
-              letterSpacing: "-0.035em",
+              fontWeight: 800,
+              letterSpacing: "-0.04em",
               lineHeight: 1,
               whiteSpace: "nowrap",
+              color: valueColor,
             }}
           >
             {value}
           </div>
           {subLabel ? (
-            <div
-              className="mt-1 text-xs"
-              style={{ color: onColor ? "rgba(0,0,0,0.65)" : "var(--fg-muted)" }}
-            >
+            <div className="mt-1 text-xs font-semibold" style={{ color: subColor }}>
               {subLabel}
             </div>
           ) : null}
@@ -528,10 +560,9 @@ function SmallStat({
   );
 }
 
-function BandCell({ band, tone, fg }: { band: CoverageBand; tone: string; fg: string }) {
-  // Inline radial-progress ring + stat
-  const ring = 86;
-  const stroke = 10;
+function BandCell({ band, swatch }: { band: CoverageBand; swatch: { bg: string; fg: string } }) {
+  const ring = 80;
+  const stroke = 8;
   const r = (ring - stroke) / 2;
   const c = 2 * Math.PI * r;
   const dash = c * Math.min(1, band.stakeShare);
@@ -539,48 +570,49 @@ function BandCell({ band, tone, fg }: { band: CoverageBand; tone: string; fg: st
     <div
       className="relative overflow-hidden p-5"
       style={{
-        background: tone,
-        color: fg,
+        background: swatch.bg,
+        color: swatch.fg,
         borderRadius: "var(--radius-lg)",
         minHeight: 200,
       }}
     >
-      <div className="flex items-baseline justify-between">
-        <span className="text-[11px] uppercase tracking-[0.25em]" style={{ opacity: 0.85 }}>
+      <DotPattern color={swatch.fg} opacity={0.12} corner="tl" size={90} />
+      <div className="relative z-10 flex items-baseline justify-between">
+        <span className="text-[11px] font-bold uppercase tracking-[0.2em]" style={{ opacity: 0.85 }}>
           Within
         </span>
-        <span className="text-[11px] uppercase tracking-[0.25em]" style={{ opacity: 0.85 }}>
+        <span className="text-[11px] font-bold uppercase tracking-[0.2em]" style={{ opacity: 0.85 }}>
           {formatKm(band.km)}
         </span>
       </div>
-      <div className="mt-4 flex items-end justify-between gap-3">
+      <div className="relative z-10 mt-4 flex items-end justify-between gap-3">
         <div>
           <div
             className="vm-display"
             style={{
               fontSize: "clamp(36px, 5vw, 56px)",
               lineHeight: 0.95,
-              fontWeight: 700,
-              letterSpacing: "-0.04em",
+              fontWeight: 800,
+              letterSpacing: "-0.045em",
             }}
           >
             {formatPct(band.stakeShare)}
           </div>
-          <div className="mt-1 text-xs" style={{ opacity: 0.85 }}>
+          <div className="mt-1 text-xs font-semibold" style={{ opacity: 0.85 }}>
             {formatNumber(band.validators)} val · ≈ {band.approxLatencyMs.toFixed(0)} ms
           </div>
         </div>
         <svg width={ring} height={ring} viewBox={`0 0 ${ring} ${ring}`} aria-hidden style={{ flexShrink: 0 }}>
-          <circle cx={ring / 2} cy={ring / 2} r={r} fill="none" stroke={fg} strokeOpacity={0.25} strokeWidth={stroke} />
+          <circle cx={ring / 2} cy={ring / 2} r={r} fill="none" stroke={swatch.fg} strokeOpacity={0.25} strokeWidth={stroke} />
           <circle
             cx={ring / 2}
             cy={ring / 2}
             r={r}
             fill="none"
-            stroke={fg}
+            stroke={swatch.fg}
             strokeWidth={stroke}
             strokeDasharray={`${dash} ${c}`}
-            strokeLinecap="round"
+            strokeLinecap="butt"
             transform={`rotate(-90 ${ring / 2} ${ring / 2})`}
           />
         </svg>
@@ -594,48 +626,40 @@ function DatacenterCell({
   dc,
   cumulative,
   span,
-  tone,
+  swatch,
   onPick,
 }: {
   rank: number;
   dc: DatacenterRollup;
   cumulative: number;
   span: string;
-  tone: CellTone;
+  swatch: { bg: string; fg: string };
   onPick: () => void;
 }) {
-  const onColor = tone !== "cream" && tone !== "white";
   return (
-    <button
-      type="button"
-      onClick={onPick}
-      className={`group ${span} text-left`}
-    >
+    <button type="button" onClick={onPick} className={`group ${span} text-left`}>
       <div
         className="relative overflow-hidden transition-transform group-hover:-translate-y-1"
         style={{
-          background: TONE_BG[tone],
-          color: TONE_FG[tone],
+          background: swatch.bg,
+          color: swatch.fg,
           borderRadius: "var(--radius-lg)",
-          border: tone === "white" || tone === "cream" ? "1px solid var(--border)" : "none",
           padding: "clamp(20px, 2.2vw, 28px)",
           minHeight: rank <= 2 ? 240 : 180,
         }}
       >
-        {/* Decorative arc — only on the bigger cards */}
-        {rank <= 3 ? <Arc corner="br" size={120} color="#ffffff" opacity={0.2} /> : null}
-
+        {rank <= 4 ? <DotPattern color={swatch.fg} opacity={0.12} corner="br" size={100} /> : null}
         <div className="relative z-10 flex h-full flex-col justify-between gap-3">
           <div className="flex items-baseline justify-between gap-3">
             <span
-              className="text-[10px] uppercase tracking-[0.25em]"
-              style={{ color: onColor ? "rgba(0,0,0,0.65)" : "var(--fg-muted)" }}
+              className="text-[10px] font-bold uppercase tracking-[0.2em]"
+              style={{ opacity: 0.7 }}
             >
               #{String(rank).padStart(2, "0")} · {dc.validators} val
             </span>
             <span
-              className="text-[10px] uppercase tracking-[0.25em]"
-              style={{ color: onColor ? "rgba(0,0,0,0.65)" : "var(--fg-subtle)" }}
+              className="text-[10px] font-bold uppercase tracking-[0.2em]"
+              style={{ opacity: 0.7 }}
             >
               ↳ {formatPct(cumulative)} cum
             </span>
@@ -644,28 +668,25 @@ function DatacenterCell({
             <div
               className="vm-display"
               style={{
-                fontSize: rank === 0 ? "clamp(28px, 3vw, 40px)" : "clamp(22px, 2.5vw, 32px)",
+                fontSize: "clamp(22px, 2.6vw, 34px)",
                 lineHeight: 1.05,
-                fontWeight: 700,
-                letterSpacing: "-0.025em",
+                fontWeight: 800,
+                letterSpacing: "-0.03em",
               }}
             >
               {dc.name}
             </div>
-            <div
-              className="mt-1 text-xs"
-              style={{ color: onColor ? "rgba(0,0,0,0.7)" : "var(--fg-muted)" }}
-            >
+            <div className="mt-1 text-xs font-semibold" style={{ opacity: 0.85 }}>
               {dc.city}, {dc.country}
             </div>
           </div>
           <div
             className="vm-display"
             style={{
-              fontSize: rank <= 2 ? "clamp(48px, 5.5vw, 72px)" : "clamp(32px, 4vw, 48px)",
+              fontSize: rank <= 2 ? "clamp(48px, 5.5vw, 76px)" : "clamp(32px, 4vw, 48px)",
               lineHeight: 0.95,
-              fontWeight: 700,
-              letterSpacing: "-0.04em",
+              fontWeight: 800,
+              letterSpacing: "-0.045em",
             }}
           >
             {formatPct(dc.stakeShare)}
@@ -688,47 +709,55 @@ function NearestRow({
   onPick: () => void;
 }) {
   const v = nearest.validator;
-  const place =
-    v.location.datacenter?.name ??
-    [v.location.city, v.location.country].filter(Boolean).join(", ") ??
-    "—";
-  const tone = ACCENTS[(rank - 1) % ACCENTS.length];
+  const place = formatPlace(v.location);
+  const swatch = SWATCHES[(rank - 1) % SWATCHES.length];
+  const shortPK = `${v.pubkey.slice(0, 6)}…${v.pubkey.slice(-4)}`;
   return (
     <li>
       <button
         type="button"
         onClick={onPick}
-        className="grid w-full grid-cols-[40px_1fr_120px_120px_100px] items-center gap-4 border-b px-5 py-3 text-left transition hover:opacity-80"
+        className="grid w-full grid-cols-[40px_140px_1fr_140px_100px] items-center gap-4 border-b px-5 py-3 text-left transition hover:opacity-80"
         style={{
           borderColor: "var(--border)",
-          background: isSelected ? "color-mix(in srgb, var(--accent) 8%, transparent)" : "transparent",
+          background: isSelected ? "color-mix(in srgb, var(--accent) 25%, transparent)" : "transparent",
         }}
       >
         <span
-          className="grid h-7 w-7 place-items-center text-[11px] font-bold"
-          style={{ background: tone, color: "#fff", borderRadius: "9999px" }}
+          className="grid h-7 min-w-[28px] place-items-center px-2 text-[11px] font-bold"
+          style={{ background: swatch.bg, color: swatch.fg, borderRadius: "6px" }}
         >
-          {rank}
+          {String(rank).padStart(2, "0")}
+        </span>
+        <span
+          className="text-xs tabular-nums"
+          style={{ color: "var(--fg-muted)", fontFamily: "var(--font-mono)" }}
+          title={v.pubkey}
+        >
+          {shortPK}
         </span>
         <div className="flex flex-col">
-          <span className="vm-display text-sm font-semibold" style={{ color: "var(--fg)" }}>
+          <span
+            className="vm-display text-sm font-bold"
+            style={{ color: "var(--fg)", letterSpacing: "-0.015em" }}
+          >
             {place}
           </span>
-          <span className="text-[10px] uppercase tracking-[0.2em]" style={{ color: "var(--fg-subtle)" }}>
+          <span
+            className="text-[10px] font-bold uppercase tracking-[0.18em]"
+            style={{ color: "var(--fg-subtle)" }}
+          >
             {v.confidence.tier}
           </span>
         </div>
-        <span className="text-xs tabular-nums" style={{ color: "var(--fg-muted)" }}>
-          {formatKm(nearest.distanceKm)}
-        </span>
-        <span className="text-xs tabular-nums" style={{ color: "var(--fg-muted)" }}>
-          ≈ {approxLatencyMs(nearest.distanceKm).toFixed(1)} ms
+        <span className="text-xs font-semibold tabular-nums" style={{ color: "var(--fg-muted)" }}>
+          {formatKm(nearest.distanceKm)} · {approxLatencyMs(nearest.distanceKm).toFixed(1)} ms
         </span>
         <span
           className="vm-display text-right tabular-nums"
-          style={{ color: "var(--accent)", letterSpacing: "-0.02em", fontWeight: 700, fontSize: 18 }}
+          style={{ color: "var(--accent-2)", letterSpacing: "-0.025em", fontWeight: 800, fontSize: 18 }}
         >
-          {formatPct(nearest.stakeShare)}
+          {formatPct(nearest.stakeShare, 4)}
         </span>
       </button>
     </li>
@@ -750,62 +779,180 @@ function ValidatorRow({
 }) {
   const sol = validator.stake_lamports / LAMPORTS_PER_SOL;
   const share = totalSol > 0 ? sol / totalSol : 0;
-  const place =
-    validator.location.datacenter?.name ??
-    [validator.location.city, validator.location.country].filter(Boolean).join(", ") ??
-    "—";
-  const tone = ACCENTS[(rank - 1) % ACCENTS.length];
+  const place = formatPlace(validator.location);
+  const swatch = SWATCHES[(rank - 1) % SWATCHES.length];
+  const shortPK = `${validator.pubkey.slice(0, 6)}…${validator.pubkey.slice(-4)}`;
 
   return (
     <li>
       <button
         type="button"
         onClick={onPick}
-        className="grid w-full grid-cols-[40px_1fr_120px_120px_100px] items-center gap-4 border-b px-5 py-3 text-left transition hover:opacity-80"
+        className="grid w-full grid-cols-[40px_140px_1fr_120px_100px] items-center gap-4 border-b px-5 py-3 text-left transition hover:opacity-80"
         style={{
           borderColor: "var(--border)",
-          background: isSelected ? "color-mix(in srgb, var(--accent) 8%, transparent)" : "transparent",
+          background: isSelected ? "color-mix(in srgb, var(--accent) 25%, transparent)" : "transparent",
         }}
       >
         <span
-          className="grid h-7 w-7 place-items-center text-[11px] font-bold"
-          style={{ background: tone, color: "#fff", borderRadius: "9999px" }}
+          className="grid h-7 min-w-[28px] place-items-center px-2 text-[11px] font-bold"
+          style={{ background: swatch.bg, color: swatch.fg, borderRadius: "6px" }}
         >
-          {rank}
+          {String(rank).padStart(2, "0")}
+        </span>
+        <span
+          className="text-xs tabular-nums"
+          style={{ color: "var(--fg-muted)", fontFamily: "var(--font-mono)" }}
+          title={validator.pubkey}
+        >
+          {shortPK}
         </span>
         <div className="flex flex-col">
-          <span className="vm-display text-sm font-semibold" style={{ color: "var(--fg)" }}>
+          <span
+            className="vm-display text-sm font-bold"
+            style={{ color: "var(--fg)", letterSpacing: "-0.015em" }}
+          >
             {place}
           </span>
-          <span className="text-[10px] uppercase tracking-[0.2em]" style={{ color: "var(--fg-subtle)" }}>
+          <span
+            className="text-[10px] font-bold uppercase tracking-[0.18em]"
+            style={{ color: "var(--fg-subtle)" }}
+          >
             {validator.confidence.tier}
             {validator.location.asn ? ` · AS${validator.location.asn.number}` : ""}
             {validator.delinquent ? " · delinquent" : ""}
           </span>
         </div>
         <span
-          className="text-xs tabular-nums"
+          className="vm-display text-right tabular-nums"
+          style={{ color: "var(--accent-2)", letterSpacing: "-0.025em", fontWeight: 800, fontSize: 18 }}
+        >
+          {formatPct(share, 4)}
+        </span>
+        <span
+          className="text-xs font-semibold tabular-nums"
           style={{ color: "var(--fg-muted)", fontFamily: "var(--font-mono)" }}
         >
           {formatSolShort(sol)} SOL
         </span>
-        {/* stake share bar */}
-        <div className="h-2 w-full overflow-hidden" style={{ background: "var(--border)", borderRadius: 9999 }}>
+      </button>
+    </li>
+  );
+}
+
+/**
+ * Stake share per hosting provider. Surfaces concentration risk: on Solana
+ * mainnet the top provider currently hosts a majority of stake — a single
+ * point of failure worth knowing whether you're staking, operating a node,
+ * or planning where to put neighbouring infrastructure.
+ */
+function ProviderConcentration({
+  providers,
+  totalStakeLamports,
+}: {
+  providers: ProviderStake[];
+  totalStakeLamports: number;
+}) {
+  const top = providers[0];
+  const topShare = top ? top.stake_lamports / totalStakeLamports : 0;
+  return (
+    <section>
+      <SectionHeader
+        index={0}
+        label="Hosting concentration"
+        sub={`Stake share by provider, attributed by TPU IP · top ${providers.length} of many`}
+      />
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-[280px_1fr]">
+        <Cell tone={topShare > 0.5 ? "yellow" : "white"} pad>
+          <div className="flex flex-col gap-1">
+            <span className="text-[10px] font-bold uppercase tracking-[0.18em]" style={{ color: topShare > 0.5 ? "rgba(0,0,0,0.65)" : "var(--fg-subtle)" }}>
+              Largest provider
+            </span>
+            <span className="vm-display text-3xl tabular-nums" style={{ letterSpacing: "-0.025em", fontWeight: 800 }}>
+              {top ? formatPct(topShare) : "—"}
+            </span>
+            <span className="text-sm font-semibold" style={{ fontFamily: "var(--font-mono)" }}>
+              {top?.provider ?? "—"}
+            </span>
+            <span className="text-xs" style={{ color: topShare > 0.5 ? "rgba(0,0,0,0.65)" : "var(--fg-muted)" }}>
+              {top ? `${formatNumber(top.validators)} validators · ${formatSolShort(top.stake_lamports / LAMPORTS_PER_SOL)} SOL` : ""}
+            </span>
+          </div>
+        </Cell>
+        <Cell tone="white" pad={false}>
+          <ul className="flex flex-col">
+            {providers.map((p, idx) => (
+              <ProviderRow
+                key={p.provider}
+                rank={idx + 1}
+                provider={p}
+                share={p.stake_lamports / totalStakeLamports}
+                swatch={SWATCHES[idx % SWATCHES.length]}
+              />
+            ))}
+          </ul>
+        </Cell>
+      </div>
+    </section>
+  );
+}
+
+function ProviderRow({
+  rank,
+  provider,
+  share,
+  swatch,
+}: {
+  rank: number;
+  provider: ProviderStake;
+  share: number;
+  swatch: { bg: string; fg: string };
+}) {
+  const sol = provider.stake_lamports / LAMPORTS_PER_SOL;
+  const widthPct = Math.max(0, Math.min(100, share * 100));
+  return (
+    <li className="border-b last:border-b-0" style={{ borderColor: "var(--border)" }}>
+      <div className="grid grid-cols-[44px_1fr_120px_72px_84px] items-center gap-3 px-4 py-2.5">
+        <span
+          className="grid h-7 place-items-center text-[11px] font-bold"
+          style={{ background: swatch.bg, color: swatch.fg, borderRadius: "6px" }}
+        >
+          {String(rank).padStart(2, "0")}
+        </span>
+        <div className="flex flex-col">
+          <span
+            className="vm-display text-sm font-bold"
+            style={{ color: "var(--fg)", letterSpacing: "-0.015em", fontFamily: "var(--font-mono)" }}
+          >
+            {provider.provider}
+          </span>
+          <span
+            className="text-[10px] font-bold uppercase tracking-[0.18em]"
+            style={{ color: "var(--fg-subtle)" }}
+          >
+            {formatNumber(provider.validators)} validators
+          </span>
+        </div>
+        {/* Inline bar */}
+        <div className="h-2.5 w-full" style={{ background: "var(--border)", borderRadius: "999px" }}>
           <div
-            style={{
-              width: `${Math.min(100, share * 100 * 20)}%`,
-              height: "100%",
-              background: tone,
-            }}
+            className="h-full"
+            style={{ width: `${widthPct}%`, background: swatch.bg, borderRadius: "999px" }}
           />
         </div>
         <span
           className="vm-display text-right tabular-nums"
-          style={{ color: "var(--accent)", letterSpacing: "-0.02em", fontWeight: 700, fontSize: 18 }}
+          style={{ color: "var(--accent-2)", letterSpacing: "-0.025em", fontWeight: 800, fontSize: 16 }}
         >
           {formatPct(share)}
         </span>
-      </button>
+        <span
+          className="text-right text-xs font-semibold tabular-nums"
+          style={{ color: "var(--fg-muted)", fontFamily: "var(--font-mono)" }}
+        >
+          {formatSolShort(sol)} SOL
+        </span>
+      </div>
     </li>
   );
 }

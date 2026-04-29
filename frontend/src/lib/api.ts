@@ -1,6 +1,6 @@
 import "server-only";
 
-import type { CountryListResponse, ScanRun, StoredValidator, ValidatorListResponse } from "./types";
+import type { CountryListResponse, ProviderListResponse, ScanRun, StoredValidator, ValidatorListResponse } from "./types";
 
 const backendUrl = process.env.BACKEND_URL ?? "http://127.0.0.1:8080";
 const revalidate = Number(process.env.BACKEND_REVALIDATE_SECONDS ?? "300");
@@ -62,9 +62,31 @@ export async function listCountries(): Promise<CountryListResponse> {
   return fetchJson<CountryListResponse>("/v1/locations/countries");
 }
 
+export async function listProviders(): Promise<ProviderListResponse> {
+  const resp = await fetchJson<ProviderListResponse>("/v1/locations/providers");
+  // stake_lamports is a JSON string at the wire boundary (u64 doesn't fit in
+  // JS Number safely for total mainnet stake). Convert to Number here so
+  // downstream code works as expected — division to SOL collapses any drift.
+  const items = resp.items.map((p) => ({ ...p, stake_lamports: Number(p.stake_lamports as unknown as string) }));
+  return {
+    items,
+    total_stake_lamports: Number(resp.total_stake_lamports as unknown as string),
+  };
+}
+
 export async function getValidator(pubkey: string): Promise<StoredValidator | null> {
+  // Always-fresh — the drawer surfaces ping latencies that are mutated by
+  // ad-hoc `disambiguate` runs; serving the cached copy here would show
+  // stale RTTs after a re-verify pass.
   try {
-    const v = await fetchJson<StoredValidator>(`/v1/validators/${encodeURIComponent(pubkey)}`);
+    const url = new URL(`/v1/validators/${encodeURIComponent(pubkey)}`, backendUrl);
+    const response = await fetch(url, {
+      cache: "no-store",
+      headers: { "accept": "application/json" },
+    });
+    if (response.status === 404) return null;
+    if (!response.ok) throw new Error(`backend /v1/validators/${pubkey} returned ${response.status}`);
+    const v = (await response.json()) as StoredValidator;
     return normalizeValidator(v);
   } catch (e) {
     if (e instanceof Error && e.message.includes("404")) return null;

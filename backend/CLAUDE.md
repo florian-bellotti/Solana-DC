@@ -23,12 +23,34 @@ For Rust coding conventions (workspace structure, Cargo.toml rules, error handli
 
 ### Phase 2 — active measurement (on-demand)
 
-8. **RIPE Atlas adaptive ping** — `validator-map-scanner ripe-disambiguate` runs 1–3 narrowing ping passes per candidate validator:
-   - **Pass 1** picks `probes_per_pass` anchors spread globally (greedy farthest-point sampling over the full anchor pool, ~1 200 anchors fetched live from `/api/v2/anchors/` and cached on disk for 7 days).
+8. **Adaptive ping** — `validator-map-scanner disambiguate --backend {ripe-atlas|globalping}` runs 1–3 narrowing ping passes per candidate validator:
+   - **Pass 1** picks `probes_per_pass` anchors spread globally (greedy farthest-point sampling).
    - **Pass 2 / 3** focus around the previous pass's closest probe. Search radius is derived from the best RTT (`rtt × 100 km/ms × narrow_safety_factor`, floored at 50 km) so we don't over-narrow on noisy first pings.
-   - **Stop** when RTT < `min_rtt_to_stop_ms` (default 0.5 ms — already inside the same DC), or improvement between passes < 5 %, or no anchors left in the radius, or credit budget exhausted.
+   - **Stop** when RTT < `min_rtt_to_stop_ms` (default 0.5 ms — already inside the same DC), or improvement between passes < 5 %, or no anchors left in the radius, or budget exhausted.
 
-   Resolver promotes Country/Unknown to City tier (score 0.65) when the closest probe across all passes sits within 3 ms; falls back to Country (0.4) within 10 ms. Won't overwrite a city already pinned by GeoIP/PeeringDB.
+   The active-measurement IP is the **TPU IP** (with gossip/RPC as fallback). For HFT colocation decisions the TPU server is the actual ingress target — gossip can sit on cheap commodity hosting (AWS) while TPU sits in low-latency colo, which is the case for several top-stake validators.
+
+   Two backends with the same adaptive-narrow flow:
+   - **RIPE Atlas** (`--backend ripe-atlas`): probes selected by stable probe IDs from the anchor pool (~1 200 anchors, fetched live from `/api/v2/anchors/`, cached 7 days). Requires earned credits.
+   - **Globalping** (`--backend globalping`): probes selected by `(city, country)` location query from a curated metro pool (the same embedded fallback list). Free tier authenticated by API key (500 measurements/hr). No credits required at our usage volume.
+
+   Both produce `Signal::ActivePingLatency { source, ... }` so the resolver treats them identically. Resolver promotes Country/Unknown to City tier (score 0.65) when the closest probe across all passes sits within 3 ms; falls back to Country (0.4) within 10 ms. Won't overwrite a city already pinned by GeoIP/PeeringDB.
+
+   The legacy `ripe-disambiguate` subcommand is kept as a deprecated alias for `disambiguate --backend ripe-atlas`.
+
+   **Adaptive narrowing details:** the per-pass radius is `rtt × 100 km/ms × narrow_safety_factor` capped at `MAX_NARROW_RADIUS_KM` (5 000 km — one continent span). Without this cap, a 60 ms pass-0 best gives a 12 000 km radius covering the whole planet, so subsequent passes re-pick the same global spread. `select_for_narrowing` seeds from the **closest** anchor to the previous best (not the first registry entry) and excludes cities already pinged in earlier passes. New active-ping signals replace any prior ones on the validator — the drawer always shows the latest run only, not an accumulated history.
+
+   **`--verify-city` mode:** targets validators where `iptoasn.country` ≠ `geo_ip_city.country` (registrar mismatch — strong indicator MaxMind's city is wrong). Runs active ping on the TPU IP. Resolver overrides the GeoIP city when closest probe RTT < 3 ms and its city name differs (case- and accent-insensitive prefix match handles "Frankfurt am Main" / "São Paulo" forms). Confidence rises to 0.70 once the override fires — measurement-confirmed beats GeoIP-only.
+
+### Per-IP enrichment + split deployment
+
+Phase 1 enriches **every distinct IP** (gossip / TPU / RPC) in parallel and tags each role-bearing signal (`Rdns`, `CloudRange`, `GeoIpCity`) with its source role. The resolver then resolves each role independently and picks the **TPU**-derived location as primary (gossip and RPC are fallbacks). When at least two roles resolve to different cities, `Location.split_deployment` records each role's city so the frontend can flag it.
+
+This catches a class of validator that runs gossip on commodity cloud (e.g. AWS Ashburn) but TPU in a low-latency colo (e.g. NYC) — the resolver previously labeled the whole validator with the gossip city, which is wrong for HFT readers.
+
+### GeoIP "lat/lon without city name" promotion
+
+MaxMind's GeoLite2 city DB sometimes returns precise lat/lon for an IP block but no city string (the block is mapped to a country/region centroid without a specific city in their gazetteer). The resolver reverse-geocodes such lat/lon to the nearest known metro within 75 km (`resolver::city_centroids`), promoting the validator from Country to City tier without needing an active ping pass.
 
 ## Crate layout
 
@@ -73,11 +95,13 @@ The pipeline crate is storage-agnostic — it produces `Resolution` values and l
 ## Domain model (lives in `validator-map-common`)
 
 - `Validator { pubkey, stake_lamports, delinquent, gossip, tpu, rpc, version }` — `stake_lamports` is a `u64` in Rust but **serialized as a JSON string** (top mainnet validators carry ~1.5 × 10^16 lamports, exceeding JS's safe-integer range). The Next.js client converts back to `Number` at the API boundary.
-- `Signal` — one piece of evidence: `Rdns`, `Rdap(Asn)`, `Iptoasn(Asn)`, `PeeringdbFacility(Facility)`, `CloudRange { provider, region, cidr }`, `GeoIpCity`, `GeoIpAsn(Asn)`, `RipeAtlasLatency { probe_id, probe_city, probe_country, probe_latitude, probe_longitude, rtt_ms }`. Always preserved end-to-end as the audit trail. `Signal::as_asn()` extracts the ASN from any ASN-bearing variant.
+- `Signal` — one piece of evidence: `Rdns`, `Rdap(Asn)`, `Iptoasn(Asn)`, `PeeringdbFacility(Facility)`, `CloudRange { provider, region, cidr, ip_role }`, `GeoIpCity { …, ip_role }`, `GeoIpAsn(Asn)`, `ActivePingLatency { source, probe_id, probe_city, probe_country, probe_latitude, probe_longitude, rtt_ms }`. The `ip_role` field on per-IP variants tags which of (gossip / TPU / RPC) the signal came from. The `source` field on `ActivePingLatency` is `"ripe_atlas"` or `"globalping"`. The variant is also accepted under its old `ripe_atlas_latency` name for backward compat. Always preserved end-to-end as the audit trail. `Signal::as_asn()` extracts the ASN from any ASN-bearing variant.
+- `IpRole` (`gossip | tpu | rpc`) — tags signals by the IP they came from.
 - `Asn`, `Facility`
 - `ConfidenceTier` (`datacenter | city | country | unknown`) — implements `Display` + `FromStr` for SQLite binding and parsing.
 - `Confidence { score: f32 (0..=1), tier }`
-- `Location { datacenter, city, country, asn, latitude, longitude }`
+- `Location { datacenter, city, country, asn, latitude, longitude, split_deployment? }` — `split_deployment` is set when gossip / TPU / RPC resolve to materially different cities (validator runs on multiple datacenters). Primary `city`/`datacenter` reflect the **TPU** location in that case (HFT-relevant).
+- `SplitDeployment { gossip_city, gossip_country, tpu_city, tpu_country, rpc_city, rpc_country }` — per-role city snapshot.
 - `Resolution { validator, location, confidence, signals, resolved_at }`
 - `ScanRun`, `ScanStatus` — also `Display + FromStr`.
 
@@ -110,6 +134,7 @@ After each scan, `delete_stale_since(scan_started_at)` evicts validators that we
 - `GET /v1/validators/:pubkey` — full record including `signals` audit trail
 - `GET /v1/scans/latest`
 - `GET /v1/locations/countries` — distinct countries with validator counts
+- `GET /v1/locations/providers` — hosting providers (ASN org) ranked by total stake. Returns `{items: [{provider, validators, stake_lamports}], total_stake_lamports}`. The frontend renders the top 6 with concentration bars; alerts when the largest exceeds 50 % share.
 
 JSON, no auth, bound to `127.0.0.1:8080`.
 
@@ -125,9 +150,13 @@ cargo run --bin validator-map-scanner -- --once
 # Refresh cloud IP-range snapshots
 cargo run --bin validator-map-scanner -- refresh-cache
 
-# Phase 2: disambiguate country-tier validators with RIPE Atlas pings
+# Phase 2: disambiguate country-tier validators with active pings.
+# Backends: --backend ripe-atlas (default) | globalping
 APP_RIPE_ATLAS_API_KEY=$YOUR_KEY \
-  cargo run --bin validator-map-scanner -- ripe-disambiguate --limit 50 --tier country
+  cargo run --bin validator-map-scanner -- disambiguate --backend ripe-atlas --limit 50 --tier country
+
+APP_GLOBALPING_API_KEY=$YOUR_KEY \
+  cargo run --bin validator-map-scanner -- disambiguate --backend globalping --limit 50 --tier country
 ```
 
 Scan: fetch staked validators → enrich each IP (rDNS, cloud-ranges, iptoasn, GeoIP, RDAP in parallel; PeeringDB in a second wave fed by the ASNs surfaced) → resolve → upsert. Failures during enrichment of a single validator are logged and counted; they don't abort the scan. Completion records a `scan_runs` row.
@@ -151,7 +180,8 @@ Credit accounting: ping = 10 credits per result. Worst case = `probes_per_pass �
 | RDAP (rdap.org bootstrap) | registrar org, country | none | unmetered, polite — disk cache |
 | PeeringDB API | ASN → facilities | optional bearer | rate-limited; aggressive disk cache |
 | AWS / GCP / DigitalOcean / Cloudflare | cloud detection | none | static JSONs pulled by `refresh-cache` |
-| RIPE Atlas | active ping measurement (Phase 2) | API key | `ripe_atlas.api_key` in profile or `APP_RIPE_ATLAS_API_KEY` env. Free starter credit pool covers thousands of measurements. |
+| RIPE Atlas | active ping (Phase 2, `--backend ripe-atlas`) | API key | `ripe_atlas.api_key` in profile or `APP_RIPE_ATLAS_API_KEY` env. Earned credits from hosting a probe (~150/day per probe). |
+| Globalping | active ping (Phase 2, `--backend globalping`) | API key | `globalping.api_key` in profile or `APP_GLOBALPING_API_KEY` env. Free tier: 500 measurements/hr per authenticated user — no per-call cost. |
 
 ## GeoLite2 setup (one-time)
 

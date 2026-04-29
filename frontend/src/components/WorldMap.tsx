@@ -102,11 +102,12 @@ function buildMarkers(validators: StoredValidator[], totalLamports: number): Map
 
 // Stake-share-weighted radius. We want HFT-relevant validators (the heavy
 // stakers — they get more leader slots) to dominate the visual. Radius ranges
-// from ~2.5 to ~16 px in unscaled space.
+// from ~2.5 to ~12 px in CSS-pixel space (markers render outside the zoom
+// transform so this is the actual screen size).
 function markerRadius(stakeShare: number): number {
   const base = Math.sqrt(Math.max(stakeShare, 0));
-  // 1% share → 4.5 px, 5% share → ~10 px, 10% → ~14 px
-  return 2.5 + base * 45;
+  // 0.1% share → ~3.5 px, 1% share → ~5.5 px, 5% share → ~9.5 px, 10% → ~12 px
+  return 2.5 + base * 30;
 }
 
 interface WorldMapProps {
@@ -193,8 +194,17 @@ export function WorldMap({
 
   const jitterDamp = Math.max(0, 1 - (transform.k - 1) / 8);
 
-  // Candidate projection in viewBox coords (pre-zoom transform)
-  const candidateProjected = candidate ? projection([candidate.lon, candidate.lat]) : null;
+  // Candidate position in screen-space (post-zoom). Markers are rendered
+  // outside the zoomed <g>, so we compute final positions in JS using the
+  // current zoom transform — that keeps markers at constant CSS-pixel size
+  // regardless of zoom level, and the user can actually see clusters spread
+  // out as they zoom in.
+  const candidateScreen = (() => {
+    if (!candidate) return null;
+    const projected = projection([candidate.lon, candidate.lat]);
+    if (!projected) return null;
+    return transform.apply(projected) as [number, number];
+  })();
 
   return (
     <div
@@ -273,64 +283,69 @@ export function WorldMap({
               })
             : null}
 
-          {/* Markers */}
-          <g>
-            {markers.map((m) => {
-              const lon = m.baseLon + m.jitterLon * jitterDamp;
-              const lat = m.baseLat + m.jitterLat * jitterDamp;
-              const projected = projection([lon, lat]);
-              if (!projected) return null;
-              const [cx, cy] = projected;
-              const r = markerRadius(m.stakeShare) / Math.sqrt(transform.k);
-              const isSelected = selectedPubkey === m.pubkey;
-              return (
-                <Marker
-                  key={m.pubkey}
-                  cx={cx}
-                  cy={cy}
-                  r={r}
-                  tier={m.tier}
-                  style={theme.markerStyle}
-                  selected={isSelected}
-                  pubkey={m.pubkey}
-                  stakeShare={m.stakeShare}
-                  validator={m.validator}
-                  onPick={() => onSelect(m.validator)}
-                />
-              );
-            })}
-          </g>
-
-          {/* Candidate crosshair on top of everything */}
-          {candidateProjected ? (
-            <g pointerEvents="none">
-              <circle
-                cx={candidateProjected[0]}
-                cy={candidateProjected[1]}
-                r={5 / transform.k}
-                fill="var(--accent)"
-                stroke="var(--bg-elevated)"
-                strokeWidth={1.5 / transform.k}
-              />
-              <line
-                x1={candidateProjected[0] - 12 / transform.k}
-                x2={candidateProjected[0] + 12 / transform.k}
-                y1={candidateProjected[1]}
-                y2={candidateProjected[1]}
-                stroke="var(--accent)"
-                strokeWidth={1.4 / transform.k}
-              />
-              <line
-                x1={candidateProjected[0]}
-                x2={candidateProjected[0]}
-                y1={candidateProjected[1] - 12 / transform.k}
-                y2={candidateProjected[1] + 12 / transform.k}
-                stroke="var(--accent)"
-                strokeWidth={1.4 / transform.k}
-              />
-            </g>
-          ) : null}
         </g>
+
+        {/* Markers — OUTSIDE the zoomed <g> so they stay at constant CSS-pixel
+            size. Position is computed in JS via transform.apply() so they still
+            move with the map as user pans/zooms. */}
+        <g>
+          {markers.map((m) => {
+            const lon = m.baseLon + m.jitterLon * jitterDamp;
+            const lat = m.baseLat + m.jitterLat * jitterDamp;
+            const projected = projection([lon, lat]);
+            if (!projected) return null;
+            const [px, py] = transform.apply(projected) as [number, number];
+            // Cull markers that are off-screen by a wide margin
+            if (px < -40 || px > WIDTH + 40 || py < -40 || py > HEIGHT + 40) return null;
+            const r = markerRadius(m.stakeShare);
+            const isSelected = selectedPubkey === m.pubkey;
+            return (
+              <Marker
+                key={m.pubkey}
+                cx={px}
+                cy={py}
+                r={r}
+                tier={m.tier}
+                style={theme.markerStyle}
+                selected={isSelected}
+                pubkey={m.pubkey}
+                stakeShare={m.stakeShare}
+                validator={m.validator}
+                onPick={() => onSelect(m.validator)}
+              />
+            );
+          })}
+        </g>
+
+        {/* Candidate crosshair — also outside zoomed <g>, constant pixel size */}
+        {candidateScreen ? (
+          <g pointerEvents="none">
+            <circle
+              cx={candidateScreen[0]}
+              cy={candidateScreen[1]}
+              r={5}
+              fill="var(--accent)"
+              stroke="var(--bg-elevated)"
+              strokeWidth={1.5}
+            />
+            <line
+              x1={candidateScreen[0] - 12}
+              x2={candidateScreen[0] + 12}
+              y1={candidateScreen[1]}
+              y2={candidateScreen[1]}
+              stroke="var(--accent)"
+              strokeWidth={1.4}
+            />
+            <line
+              x1={candidateScreen[0]}
+              x2={candidateScreen[0]}
+              y1={candidateScreen[1] - 12}
+              y2={candidateScreen[1] + 12}
+              stroke="var(--accent)"
+              strokeWidth={1.4}
+            />
+          </g>
+        ) : null}
       </svg>
 
       {/* Map controls */}
@@ -342,7 +357,7 @@ export function WorldMap({
           <ZoomBtn
             label="✕"
             onClick={() => onCandidateChange(null)}
-            title="Remove colocation pin"
+            title="Remove deployment pin"
           />
         ) : null}
       </div>
@@ -362,7 +377,7 @@ export function WorldMap({
           <span className="vm-display font-semibold" style={{ color: "var(--accent)" }}>
             Click any spot
           </span>{" "}
-          to test it as a colocation site. Stake-weighted reach within 100 / 500 / 1000 / 3000 km is computed instantly.
+          to drop a deployment pin. We compute the stake reachable within 100, 500, 1000 and 3000 km.
         </div>
       ) : (
         <div
@@ -493,36 +508,7 @@ function Marker({ cx, cy, r, tier, style, selected, pubkey, stakeShare, validato
     );
   }
 
-  if (style === "outline") {
-    return (
-      <g onClick={handler} style={{ cursor: "pointer" }}>
-        <circle cx={cx} cy={cy} r={r} fill="transparent" stroke={fill} strokeWidth={1.4} />
-        <circle cx={cx} cy={cy} r={r * 0.35} fill={fill} />
-        <title>{titleText}</title>
-      </g>
-    );
-  }
-
-  if (style === "ring-pulse") {
-    return (
-      <g onClick={handler} style={{ cursor: "pointer" }}>
-        <circle
-          cx={cx}
-          cy={cy}
-          r={r}
-          fill="none"
-          stroke={fill}
-          strokeWidth={2}
-          opacity={0.8}
-          style={{ animation: "vm-pulse-ring 2.4s ease-out infinite" }}
-        />
-        <circle cx={cx} cy={cy} r={r * 0.65} fill={fill} stroke={stroke} strokeWidth={strokeWidth} />
-        <title>{titleText}</title>
-      </g>
-    );
-  }
-
-  // fallback (shouldn't happen with the 4 themes)
+  // fallback (shouldn't happen with the active themes)
   return (
     <g onClick={handler} style={{ cursor: "pointer" }}>
       <circle cx={cx} cy={cy} r={r} fill={fill} stroke={stroke} strokeWidth={strokeWidth} fillOpacity={0.92} />

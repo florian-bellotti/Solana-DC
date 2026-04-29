@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 
 import { ConfidenceBadge } from "./ConfidenceBadge";
 import {
@@ -13,7 +13,7 @@ import {
   approxLatencyMs,
   formatKm,
 } from "@/lib/stats";
-import type { StoredValidator } from "@/lib/types";
+import type { ActivePingLatency, IpRole, StoredValidator } from "@/lib/types";
 
 const LAMPORTS_PER_SOL = 1_000_000_000;
 
@@ -23,14 +23,16 @@ function shortPubkey(pk: string): string {
 
 interface SignalLike {
   type?: string;
+  ip_role?: IpRole;
   [k: string]: unknown;
 }
 
 function describeSignal(signal: SignalLike): { label: string; detail: string } {
   const t = (signal.type as string) ?? "signal";
+  const role = signal.ip_role ? ` [${signal.ip_role}]` : "";
   switch (t) {
     case "rdns":
-      return { label: "rDNS", detail: String(signal.hostname ?? "") };
+      return { label: `rDNS${role}`, detail: String(signal.hostname ?? "") };
     case "rdap":
       return { label: "RDAP", detail: `AS${signal.number} · ${signal.org}` };
     case "iptoasn":
@@ -38,14 +40,38 @@ function describeSignal(signal: SignalLike): { label: string; detail: string } {
     case "peeringdb_facility":
       return { label: "PeeringDB", detail: `${signal.name} · ${signal.city}, ${signal.country}` };
     case "cloud_range":
-      return { label: "Cloud range", detail: `${signal.provider} · ${signal.region} · ${signal.cidr}` };
+      return {
+        label: `Cloud range${role}`,
+        detail: `${signal.provider} · ${signal.region} · ${signal.cidr}`,
+      };
+    case "geo_ip_city":
     case "geoip_city":
-      return { label: "GeoIP city", detail: `${signal.city ?? "—"}, ${signal.country}` };
+      return {
+        label: `GeoIP city${role}`,
+        detail: `${signal.city ?? "—"}, ${signal.country}`,
+      };
+    case "geo_ip_asn":
     case "geoip_asn":
       return { label: "GeoIP ASN", detail: `AS${signal.number} · ${signal.org}` };
+    case "active_ping_latency":
+    case "ripe_atlas_latency":
+      // Active-ping signals are rendered in their own table below; here
+      // we only return a compact summary in case the audit list is
+      // shown without the table for some reason.
+      return {
+        label: `Ping (${signal.source ?? "ripe_atlas"})`,
+        detail: `${signal.probe_city ?? "?"} · ${(signal.rtt_ms as number).toFixed(2)} ms`,
+      };
     default:
       return { label: t, detail: JSON.stringify(signal) };
   }
+}
+
+type PingSignal = ActivePingLatency & { ip_role?: IpRole };
+
+function isActivePingSignal(s: SignalLike): s is SignalLike & PingSignal {
+  const t = s.type as string | undefined;
+  return (t === "active_ping_latency" || t === "ripe_atlas_latency") && typeof s.rtt_ms === "number";
 }
 
 interface Props {
@@ -58,6 +84,11 @@ interface Props {
 export function ValidatorDetail({ validator, onClose, totalSol, candidate }: Props) {
   const [copied, setCopied] = useState(false);
   const [trackedPubkey, setTrackedPubkey] = useState<string | null>(null);
+  // The list endpoint deliberately strips signals (payload size); when the
+  // drawer opens we lazily fetch the full record so the audit trail and
+  // active-ping latency table can render. `enriched` shadows the prop.
+  const [enriched, setEnriched] = useState<StoredValidator | null>(null);
+  const [enriching, setEnriching] = useState(false);
 
   // Reset the "Copied!" badge when a different validator is selected. Both
   // sides normalized to null so we don't loop on `undefined !== null`.
@@ -65,7 +96,28 @@ export function ValidatorDetail({ validator, onClose, totalSol, candidate }: Pro
   if (currentPubkey !== trackedPubkey) {
     setTrackedPubkey(currentPubkey);
     setCopied(false);
+    setEnriched(null);
   }
+
+  useEffect(() => {
+    if (!validator) return;
+    let cancelled = false;
+    setEnriching(true);
+    fetch(`/api/validators/${encodeURIComponent(validator.pubkey)}`, { cache: "no-store" })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((full: StoredValidator | null) => {
+        if (cancelled) return;
+        setEnriched(full);
+        setEnriching(false);
+      })
+      .catch(() => {
+        if (cancelled) return;
+        setEnriching(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [validator]);
 
   useEffect(() => {
     if (!validator) return;
@@ -76,9 +128,21 @@ export function ValidatorDetail({ validator, onClose, totalSol, candidate }: Pro
     return () => document.removeEventListener("keydown", onKey);
   }, [validator, onClose]);
 
-  if (!validator) return null;
+  // Always declared before the early-return so hook ordering stays stable
+  // across renders. `effective` falls back to the list-row payload while the
+  // signals fetch is in flight.
+  const effective: StoredValidator | null = enriched ?? validator;
+  const signalsRaw = (effective?.signals ?? []) as SignalLike[];
+  const pings = useMemo(() => signalsRaw.filter(isActivePingSignal), [signalsRaw]);
+  const sortedPings = useMemo(
+    () => [...pings].sort((a, b) => a.rtt_ms - b.rtt_ms),
+    [pings],
+  );
 
-  const { location, confidence, signals } = validator;
+  if (!validator) return null;
+  if (!effective) return null;
+
+  const { location, confidence, signals } = effective;
   const sol = validator.stake_lamports / LAMPORTS_PER_SOL;
   const stakeShare = totalSol > 0 ? sol / totalSol : 0;
   const slotsPerEpoch = expectedSlotsPerEpoch(stakeShare);
@@ -96,11 +160,25 @@ export function ValidatorDetail({ validator, onClose, totalSol, candidate }: Pro
     });
   }
 
-  const v = validator;
+  const v = effective;
   const facility = location.datacenter;
-  const locationLine = facility?.name
-    ? `${facility.name} · ${facility.city}, ${facility.country}`
-    : [location.city, location.country].filter(Boolean).join(", ") || "Unknown";
+  const split = location.split_deployment ?? null;
+  // Headline + sub for the location block. Cloud facilities (AWS us-east-1
+  // etc.) often have an empty city, so we don't compose the bad
+  // "name · , country" string when that happens.
+  const locationHeadline = facility?.name
+    ? facility.name
+    : location.city || location.country || "Unknown";
+  const locationSubBits: string[] = [];
+  if (facility?.name) {
+    if (facility.city) locationSubBits.push(facility.city);
+    if (facility.country) locationSubBits.push(facility.country);
+  } else if (location.city && location.country) {
+    locationSubBits.push(location.country);
+  }
+  const locationSub = locationSubBits.join(", ");
+  const hasCoords =
+    typeof location.latitude === "number" && typeof location.longitude === "number";
 
   return (
     <div className="fixed inset-0 z-40">
@@ -155,7 +233,7 @@ export function ValidatorDetail({ validator, onClose, totalSol, candidate }: Pro
           </button>
         </div>
 
-        {/* HFT-relevant headline metrics */}
+        {/* Headline metrics — leader-slot probability + expected blocks. */}
         <div className="grid grid-cols-3 gap-2">
           <BigStat value={formatPct(stakeShare)} label="Stake share" accent />
           <BigStat value={formatNumber(slotsPerEpoch)} label="Slots / epoch" />
@@ -167,8 +245,8 @@ export function ValidatorDetail({ validator, onClose, totalSol, candidate }: Pro
           style={{ color: "var(--fg-muted)" }}
         >
           With {formatPct(stakeShare)} of mainnet stake this validator produces an
-          expected <strong>{formatNumber(blocksPerDay)} blocks/day</strong>. Co-locating close
-          to it shaves the round-trip on those blocks.
+          expected <strong>{formatNumber(blocksPerDay)} blocks/day</strong>. Deploying nearby
+          shortens the round-trip to every one of them.
         </p>
 
         <div className="flex flex-wrap items-center gap-2">
@@ -208,22 +286,76 @@ export function ValidatorDetail({ validator, onClose, totalSol, candidate }: Pro
             <span className="vm-display font-semibold" style={{ color: "var(--accent)" }}>
               {formatKm(distanceKm)}
             </span>{" "}
-            from your candidate site · ≈ {approxLatencyMs(distanceKm).toFixed(1)} ms one-way fiber
+            from your deployment pin · ≈ {approxLatencyMs(distanceKm).toFixed(1)} ms one-way over fiber
           </div>
+        ) : null}
+
+        {/* Headline location block. Renders cleanly even when cloud-region
+            facilities have no city. */}
+        <section
+          className="flex flex-col gap-2 border p-4"
+          style={{
+            background: "color-mix(in srgb, var(--accent) 6%, var(--bg-elevated))",
+            borderColor: "var(--accent)",
+            borderRadius: "var(--radius)",
+          }}
+        >
+          <span
+            className="text-[10px] uppercase tracking-[0.2em]"
+            style={{ color: "var(--accent)" }}
+          >
+            Location
+          </span>
+          <div
+            className="vm-display text-xl"
+            style={{ color: "var(--fg)", letterSpacing: "-0.02em", fontWeight: 700 }}
+          >
+            {locationHeadline}
+          </div>
+          {locationSub ? (
+            <div className="text-sm" style={{ color: "var(--fg-muted)" }}>
+              {locationSub}
+            </div>
+          ) : null}
+          <div className="mt-2 flex flex-wrap items-baseline gap-x-4 gap-y-1 text-xs">
+            <span style={{ color: "var(--fg-subtle)" }}>
+              <span className="uppercase tracking-wider">Lat / Lon</span>{" "}
+              <span style={{ color: "var(--fg)", fontFamily: "var(--font-mono)" }}>
+                {hasCoords
+                  ? `${location.latitude!.toFixed(4)}, ${location.longitude!.toFixed(4)}`
+                  : "—"}
+              </span>
+            </span>
+            {facility?.peeringdb_id ? (
+              <span style={{ color: "var(--fg-subtle)" }}>
+                <span className="uppercase tracking-wider">PeeringDB</span>{" "}
+                <a
+                  href={`https://www.peeringdb.com/fac/${facility.peeringdb_id}`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  style={{ color: "var(--accent)", fontFamily: "var(--font-mono)" }}
+                  className="hover:underline"
+                >
+                  #{facility.peeringdb_id}
+                </a>
+              </span>
+            ) : null}
+          </div>
+        </section>
+
+        {split ? <SplitDeploymentBlock split={split} /> : null}
+
+        {sortedPings.length > 0 ? (
+          <PingTable pings={sortedPings} />
+        ) : enriching ? (
+          <p className="text-xs" style={{ color: "var(--fg-subtle)" }}>
+            Loading active-ping measurements…
+          </p>
         ) : null}
 
         <DetailGrid
           rows={[
             { label: "Stake", value: `${formatSolShort(sol)} SOL`, mono: true },
-            { label: "Location", value: locationLine },
-            {
-              label: "Coordinates",
-              value:
-                typeof location.latitude === "number" && typeof location.longitude === "number"
-                  ? `${location.latitude.toFixed(3)}, ${location.longitude.toFixed(3)}`
-                  : "—",
-              mono: true,
-            },
             {
               label: "ASN",
               value: location.asn
@@ -337,6 +469,127 @@ function DetailGrid({ rows }: { rows: { label: string; value: string; mono?: boo
         </div>
       ))}
     </dl>
+  );
+}
+
+function SplitDeploymentBlock({ split }: { split: NonNullable<import("@/lib/types").SplitDeployment> }) {
+  const rows: { role: string; city: string | null; country: string | null }[] = [
+    { role: "Gossip", city: split.gossip_city, country: split.gossip_country },
+    { role: "TPU", city: split.tpu_city, country: split.tpu_country },
+    { role: "RPC", city: split.rpc_city, country: split.rpc_country },
+  ].filter((r) => r.city || r.country);
+  return (
+    <section
+      className="flex flex-col gap-2 border p-3"
+      style={{
+        borderColor: "var(--warning, #d4a017)",
+        background: "color-mix(in srgb, var(--warning, #d4a017) 8%, var(--bg-elevated))",
+        borderRadius: "var(--radius)",
+      }}
+    >
+      <div className="flex items-center gap-2">
+        <span
+          className="text-[10px] uppercase tracking-[0.2em]"
+          style={{ color: "var(--warning, #d4a017)", fontWeight: 700 }}
+        >
+          Split deployment
+        </span>
+      </div>
+      <p className="text-xs leading-relaxed" style={{ color: "var(--fg-muted)" }}>
+        Gossip, TPU and RPC IPs resolve to different cities. The headline
+        location reflects the <strong>TPU</strong> IP — that&rsquo;s the
+        ingress endpoint where transactions arrive when this validator is
+        leader, and the right reference for low-latency deployment.
+      </p>
+      <table className="w-full text-xs" style={{ fontFamily: "var(--font-mono)" }}>
+        <tbody>
+          {rows.map((r) => (
+            <tr key={r.role} className="border-t" style={{ borderColor: "var(--border)" }}>
+              <td className="py-1 pr-2 uppercase tracking-wider" style={{ color: "var(--fg-subtle)" }}>
+                {r.role}
+              </td>
+              <td className="py-1" style={{ color: "var(--fg)" }}>
+                {r.city ?? "—"}
+                {r.country ? `, ${r.country}` : ""}
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </section>
+  );
+}
+
+function PingTable({ pings }: { pings: PingSignal[] }) {
+  const best = pings[0];
+  const sources = Array.from(new Set(pings.map((p) => p.source ?? "ripe_atlas")));
+  const sourceLabel = sources.length === 1 ? sources[0] : sources.join(" + ");
+  return (
+    <section
+      className="flex flex-col gap-2 border p-3"
+      style={{
+        background: "var(--bg-elevated)",
+        borderColor: "var(--border)",
+        borderRadius: "var(--radius)",
+      }}
+    >
+      <div className="flex items-baseline justify-between gap-2">
+        <h3
+          className="vm-display text-xs uppercase tracking-wider"
+          style={{ color: "var(--fg-subtle)" }}
+        >
+          Active ping latency
+        </h3>
+        <span className="text-[10px] uppercase tracking-wider" style={{ color: "var(--fg-subtle)" }}>
+          {pings.length} probe{pings.length === 1 ? "" : "s"} · {sourceLabel}
+        </span>
+      </div>
+      <p className="text-xs leading-relaxed" style={{ color: "var(--fg-muted)" }}>
+        Round-trip times measured against this validator. Closest probe ={" "}
+        <strong style={{ color: "var(--accent)" }}>
+          {best.probe_city ?? "?"} {best.rtt_ms.toFixed(2)} ms
+        </strong>
+        {" — physical location is within ~"}
+        {Math.round(best.rtt_ms * 100)} km of that probe (fiber speed-of-light bound).
+      </p>
+      <div className="max-h-72 overflow-y-auto">
+        <table className="w-full text-xs" style={{ fontFamily: "var(--font-mono)" }}>
+          <thead className="text-[10px] uppercase tracking-wider" style={{ color: "var(--fg-subtle)" }}>
+            <tr>
+              <th className="py-1 pr-2 text-left">Probe</th>
+              <th className="py-1 pr-2 text-left">Country</th>
+              <th className="py-1 pr-2 text-right">RTT (ms)</th>
+              <th className="py-1 pr-2 text-left">Src</th>
+            </tr>
+          </thead>
+          <tbody>
+            {pings.map((p, idx) => (
+              <tr
+                key={`${p.probe_id}-${idx}`}
+                className="border-t"
+                style={{
+                  borderColor: "var(--border)",
+                  background: idx === 0 ? "color-mix(in srgb, var(--accent) 6%, transparent)" : undefined,
+                }}
+              >
+                <td className="py-1 pr-2" style={{ color: idx === 0 ? "var(--accent)" : "var(--fg)" }}>
+                  {p.probe_city ?? "—"}
+                </td>
+                <td className="py-1 pr-2" style={{ color: "var(--fg-muted)" }}>
+                  {p.probe_country ?? "—"}
+                </td>
+                <td className="py-1 pr-2 text-right" style={{ color: idx === 0 ? "var(--accent)" : "var(--fg)" }}>
+                  {p.rtt_ms.toFixed(2)}
+                </td>
+                <td className="py-1 pr-2" style={{ color: "var(--fg-subtle)" }}>
+                  {(p.source ?? "ripe_atlas").replace(/_/g, " ")}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </section>
   );
 }
 

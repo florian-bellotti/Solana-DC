@@ -71,6 +71,27 @@ impl<'a> ValidatorRepo<'a> {
         Ok(())
     }
 
+    /// Like `list` but selects `signals_json` so callers can inspect the
+    /// audit trail. Used by the `disambiguate --verify-city` flow to filter
+    /// on iptoasn vs GeoIP-country mismatch — that filter can't be done
+    /// efficiently in SQL because signals are an array of mixed JSON shapes.
+    pub async fn list_with_signals(&self, query: &ValidatorListQuery) -> Result<Vec<StoredValidator>> {
+        let mut sql = String::from(
+            "SELECT pubkey, stake_lamports, delinquent, gossip_ip, tpu_ip, rpc_ip, version,\
+             location_json, confidence_score, confidence_tier, signals_json,\
+             last_scanned_at, last_seen_at FROM validators WHERE 1=1",
+        );
+        push_where(&mut sql, query);
+        sql.push_str(" ORDER BY stake_lamports DESC LIMIT ? OFFSET ?");
+
+        let mut q = sqlx::query(&sql);
+        q = bind_where(q, query);
+        q = q.bind(query.limit as i64).bind(query.offset as i64);
+
+        let rows = q.fetch_all(self.db.pool()).await.map_err(|e| Error::Storage(format!("list_with_signals: {e}")))?;
+        rows.into_iter().map(StoredValidator::from_row).collect()
+    }
+
     /// List validators, omitting `signals_json` from the SELECT — the audit
     /// trail can be heavy and is only useful for the single-validator endpoint.
     pub async fn list(&self, query: &ValidatorListQuery) -> Result<Vec<StoredValidator>> {
@@ -97,6 +118,45 @@ impl<'a> ValidatorRepo<'a> {
         q = bind_where(q, query);
         let row = q.fetch_one(self.db.pool()).await.map_err(|e| Error::Storage(format!("count validators: {e}")))?;
         Ok(row.try_get::<i64, _>("c").unwrap_or(0))
+    }
+
+    /// Distinct hosting providers (ASN org) with validator count and total
+    /// staked SOL each. Surfaces concentration risk — Solana mainnet's top
+    /// provider hosts a majority of stake, which the frontend visualises
+    /// prominently. Sorted by total stake desc.
+    pub async fn providers(&self) -> Result<Vec<ProviderStake>> {
+        let rows = sqlx::query(
+            r#"
+            SELECT json_extract(location_json, '$.asn.org') AS provider,
+                   COUNT(*) AS c,
+                   SUM(stake_lamports) AS stake
+            FROM validators
+            WHERE delinquent = 0
+              AND json_extract(location_json, '$.asn.org') IS NOT NULL
+              AND json_extract(location_json, '$.asn.org') <> ''
+            GROUP BY provider
+            ORDER BY stake DESC
+            "#,
+        )
+        .fetch_all(self.db.pool())
+        .await
+        .map_err(|e| Error::Storage(format!("providers: {e}")))?;
+
+        Ok(rows
+            .into_iter()
+            .filter_map(|r| {
+                let provider: Option<String> = r.try_get("provider").ok();
+                let count: i64 = r.try_get("c").ok()?;
+                // SQLite SUM over a u64 column comes back as i64 — fine
+                // since total mainnet stake (~10^17 lamports) fits.
+                let stake: i64 = r.try_get("stake").ok()?;
+                provider.map(|p| ProviderStake {
+                    provider: p,
+                    validators: count,
+                    stake_lamports: stake.max(0) as u64,
+                })
+            })
+            .collect())
     }
 
     /// Distinct countries with the count of validators in each. Sorted by count desc.
@@ -182,6 +242,16 @@ pub struct CountryCount {
     pub count: i64,
 }
 
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct ProviderStake {
+    pub provider: String,
+    pub validators: i64,
+    /// Lamports serialized as a string — see `Validator::stake_lamports`.
+    #[serde(with = "validator_map_common::serde_helpers::u64_as_string")]
+    pub stake_lamports: u64,
+}
+
+
 fn push_where(sql: &mut String, query: &ValidatorListQuery) {
     if query.min_confidence.is_some() {
         sql.push_str(" AND confidence_score >= ?");
@@ -258,6 +328,7 @@ impl StoredValidator {
                 asn: None,
                 latitude: None,
                 longitude: None,
+                split_deployment: None,
             },
         };
         let signals: Vec<Signal> = match signals_json {

@@ -4,19 +4,19 @@ import { useMemo, useState } from "react";
 
 import { ThemeSwitcher } from "./ThemeSwitcher";
 import { ValidatorDetail } from "./ValidatorDetail";
-import { CompanionShell } from "./shells/CompanionShell";
-import { CrimsonMonoShell } from "./shells/CrimsonMonoShell";
 import { GridModularShell } from "./shells/GridModularShell";
 import { HyperPopShell } from "./shells/HyperPopShell";
 import type { ColocationAnalysis, ColocationCandidate, ShellProps } from "./shells/types";
 import { useTheme } from "@/lib/theme-context";
 import { colocationCoverage, computeStats, nearestValidators } from "@/lib/stats";
-import type { ConfidenceTier, CountryCount, ScanRun, StoredValidator } from "@/lib/types";
+import type { ConfidenceTier, CountryCount, ProviderStake, ScanRun, StoredValidator } from "@/lib/types";
 
 interface DesignShellProps {
   validators: StoredValidator[];
   total: number;
   countries: CountryCount[];
+  providers: ProviderStake[];
+  totalProviderStakeLamports: number;
   latestScan: ScanRun | null;
   backendError: string | null;
   filters: { country?: string; tier?: ConfidenceTier };
@@ -49,13 +49,7 @@ export function DesignShell(props: DesignShellProps) {
   };
 
   const Shell =
-    theme.slug === "companion"
-      ? CompanionShell
-      : theme.slug === "hyper-pop"
-      ? HyperPopShell
-      : theme.slug === "crimson-mono"
-      ? CrimsonMonoShell
-      : GridModularShell;
+    theme.slug === "hyper-pop" || theme.slug === "solana" ? HyperPopShell : GridModularShell;
 
   return (
     <div className="relative flex min-h-screen flex-col">

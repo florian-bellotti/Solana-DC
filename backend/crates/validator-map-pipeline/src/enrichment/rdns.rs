@@ -36,6 +36,7 @@ impl Enricher for RdnsEnricher {
                 .iter()
                 .map(|name| Signal::Rdns {
                     hostname: name.to_string().trim_end_matches('.').to_string(),
+                    ip_role: None,
                 })
                 .collect(),
             Err(e) => {

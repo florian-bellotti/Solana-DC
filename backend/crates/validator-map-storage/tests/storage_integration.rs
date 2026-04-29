@@ -29,6 +29,7 @@ fn resolution(pubkey: &str, stake_lamports: u64, country: Option<&str>, city: Op
             asn: None,
             latitude: None,
             longitude: None,
+            split_deployment: None,
         },
         confidence: Confidence {
             score: 0.55,
