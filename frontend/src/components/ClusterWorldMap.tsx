@@ -110,6 +110,9 @@ interface Cluster {
   screenW: number;
   screenH: number;
   count: number;
+  /** Cluster validators / total validators on the map. Used as the fill
+   *  proportion when the user toggles the donut metric to "count". */
+  countShare: number;
   stakeShare: number;
   dominantTier: ConfidenceTier;
   members: MapMarker[];
@@ -176,12 +179,17 @@ function buildClusters(markers: MapMarker[], zoom: number): Cluster[] {
       screenW: Math.max(0, maxSx - minSx),
       screenH: Math.max(0, maxSy - minSy),
       count,
+      countShare: 0, // back-filled below once we know the grand total
       stakeShare,
       dominantTier: dominantTier(members),
       members,
       isSingleton: count === 1,
     });
   }
+  // countShare is meaningful only against the visible-marker grand total —
+  // populate it once after every cluster has been built.
+  const total = markers.length;
+  if (total > 0) for (const c of out) c.countShare = c.count / total;
   return out;
 }
 
@@ -198,10 +206,11 @@ function shouldBeeswarm(c: Cluster, zoom: number): boolean {
 // like "0.71%" comfortably. Ceiling unchanged.
 const MIN_DONUT = 30;
 const MAX_DONUT = 78;
-function donutSize(cluster: Cluster, metric: ClusterMetric): number {
-  if (metric === "count") {
-    return Math.min(MAX_DONUT, MIN_DONUT + Math.log2(Math.max(2, cluster.count)) * 6);
-  }
+// Donut diameter is **always** stake-share-based so the spatial layout stays
+// stable when the user toggles the metric — only the fill arc and label
+// switch. Resizing a marker on toggle made the map "jump" and obscured
+// whether a cluster was actually denser or just toggled into a count regime.
+function donutSize(cluster: Cluster): number {
   return Math.min(MAX_DONUT, MIN_DONUT + Math.sqrt(Math.max(cluster.stakeShare, 0)) * 70);
 }
 
@@ -218,13 +227,17 @@ function metricLabel(cluster: Cluster, metric: ClusterMetric): string {
 
 // SVG markup as a string — MapLibre's Marker takes a raw HTMLElement.
 function donutSVG(cluster: Cluster, metric: ClusterMetric): string {
-  const size = donutSize(cluster, metric);
+  const size = donutSize(cluster);
   const label = metricLabel(cluster, metric);
   const half = size / 2;
   const stroke = Math.max(7, size * 0.22);
   const r = half - stroke / 2;
   const c = 2 * Math.PI * r;
-  const dash = c * Math.min(1, cluster.stakeShare * 1.5);
+  // Fill arc tracks the active metric's share — stake share when toggled to
+  // "stake", count share when toggled to "count". Same 1.5× boost in both
+  // cases so sub-percent clusters still register visually.
+  const share = metric === "count" ? cluster.countShare : cluster.stakeShare;
+  const dash = c * Math.min(1, share * 1.5);
   const fontSize = Math.max(11, size * 0.34);
   const tierColor = `var(--confidence-${cluster.dominantTier})`;
   const total = size * 1.4;
@@ -574,7 +587,7 @@ export function ClusterWorldMap({
         boxShadow: "var(--shadow-sm)",
       }}
     >
-      <div ref={containerRef} className="block w-full" style={{ height: 560 }} />
+      <div ref={containerRef} className="block h-[clamp(360px,55vh,560px)] w-full" />
 
       <MetricToggle metric={metric} onChange={setMetric} />
 

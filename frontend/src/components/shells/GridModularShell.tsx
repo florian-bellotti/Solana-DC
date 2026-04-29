@@ -60,7 +60,7 @@ export function GridModularShell({
 
   return (
     <main
-      className="mx-auto flex w-full max-w-[1240px] flex-col gap-5 px-6 pb-24 pt-10"
+      className="mx-auto flex w-full max-w-[1240px] flex-col gap-5 px-4 pb-24 pt-6 sm:px-6 sm:pt-10"
       style={{ color: "var(--fg)" }}
     >
       {backendError ? (
@@ -80,13 +80,13 @@ export function GridModularShell({
       <section className="grid grid-cols-12 grid-rows-[auto] gap-4 md:grid-rows-[1fr_1fr]">
         {/* Headline — left column, spans both rows on md+. Its minH drives
             the row heights, so the right column lands flush at the bottom. */}
-        <Cell className="col-span-12 md:col-span-7 md:row-span-2" tone="cream" minH={460}>
+        <Cell className="col-span-12 md:col-span-7 md:row-span-2 min-h-[320px] sm:min-h-[400px] md:min-h-[460px]" tone="cream">
           <DotPattern color="var(--fg)" opacity={0.08} corner="br" size={220} />
           <div className="relative z-10 flex h-full flex-col justify-between">
             <h1
               className="vm-display"
               style={{
-                fontSize: "clamp(56px, 8.4vw, 124px)",
+                fontSize: "clamp(44px, 8.4vw, 124px)",
                 lineHeight: 0.88,
                 fontWeight: 800,
                 letterSpacing: "-0.05em",
@@ -114,7 +114,7 @@ export function GridModularShell({
         </Cell>
 
         {/* SOL total — yellow cell */}
-        <Cell className="col-span-6 md:col-span-5" tone="yellow">
+        <Cell className="col-span-12 sm:col-span-6 md:col-span-5" tone="yellow">
           <DotPattern color="#0a0a0a" opacity={0.12} corner="br" size={140} />
           <div className="relative z-10 flex h-full flex-col justify-between">
             <span className="text-[11px] font-bold uppercase tracking-[0.2em]" style={{ color: "var(--accent-fg)" }}>
@@ -142,7 +142,7 @@ export function GridModularShell({
         </Cell>
 
         {/* Pinpointable — cobalt cell */}
-        <Cell className="col-span-6 md:col-span-5" tone="cobalt">
+        <Cell className="col-span-12 sm:col-span-6 md:col-span-5" tone="cobalt">
           <RingChart value={stats.stakeShareByTier.datacenter} color="#ffffff" />
           <div className="relative z-10 flex h-full flex-col justify-between">
             <span className="text-[11px] font-bold uppercase tracking-[0.2em]" style={{ color: "rgba(255,255,255,0.8)" }}>
@@ -391,25 +391,27 @@ function Cell({
 
 function SectionHeader({ index, label, sub }: { index: number; label: string; sub: string }) {
   return (
-    <div className="mb-3 flex items-baseline gap-3 px-1">
-      <span
-        className="grid h-7 min-w-[28px] place-items-center px-2 text-[11px] font-bold"
-        style={{
-          background: "#0a0a0a",
-          color: "var(--accent)",
-          borderRadius: "6px",
-        }}
-      >
-        {String(index).padStart(2, "0")}
-      </span>
-      <h2
-        className="vm-display text-2xl"
-        style={{ color: "var(--fg)", letterSpacing: "-0.03em", fontWeight: 800 }}
-      >
-        {label}
-      </h2>
+    <div className="mb-3 flex flex-col gap-1 px-1 sm:flex-row sm:items-baseline sm:gap-3">
+      <div className="flex items-baseline gap-3">
+        <span
+          className="grid h-7 min-w-[28px] place-items-center px-2 text-[11px] font-bold"
+          style={{
+            background: "#0a0a0a",
+            color: "var(--accent)",
+            borderRadius: "6px",
+          }}
+        >
+          {String(index).padStart(2, "0")}
+        </span>
+        <h2
+          className="vm-display text-xl sm:text-2xl"
+          style={{ color: "var(--fg)", letterSpacing: "-0.03em", fontWeight: 800 }}
+        >
+          {label}
+        </h2>
+      </div>
       <span className="text-xs font-medium" style={{ color: "var(--fg-muted)" }}>
-        — {sub}
+        <span className="hidden sm:inline">— </span>{sub}
       </span>
     </div>
   );
@@ -716,20 +718,20 @@ function NearestRow({
       <button
         type="button"
         onClick={onPick}
-        className="grid w-full grid-cols-[40px_140px_1fr_140px_100px] items-center gap-4 border-b px-5 py-3 text-left transition hover:opacity-80"
+        className="grid w-full grid-cols-[36px_1fr_auto] items-center gap-x-3 gap-y-1 border-b px-4 py-3 text-left transition hover:opacity-80 sm:grid-cols-[40px_140px_1fr_140px_100px] sm:gap-4 sm:px-5"
         style={{
           borderColor: "var(--border)",
           background: isSelected ? "color-mix(in srgb, var(--accent) 25%, transparent)" : "transparent",
         }}
       >
         <span
-          className="grid h-7 min-w-[28px] place-items-center px-2 text-[11px] font-bold"
+          className="row-span-2 grid h-7 min-w-[28px] place-items-center px-2 text-[11px] font-bold sm:row-span-1"
           style={{ background: swatch.bg, color: swatch.fg, borderRadius: "6px" }}
         >
           {String(rank).padStart(2, "0")}
         </span>
         <span
-          className="text-xs tabular-nums"
+          className="hidden text-xs tabular-nums sm:inline"
           style={{ color: "var(--fg-muted)", fontFamily: "var(--font-mono)" }}
           title={v.pubkey}
         >
@@ -744,19 +746,23 @@ function NearestRow({
           </span>
           <span
             className="text-[10px] font-bold uppercase tracking-[0.18em]"
-            style={{ color: "var(--fg-subtle)" }}
+            style={{ color: "var(--fg-subtle)", fontFamily: "var(--font-mono)" }}
           >
+            <span className="sm:hidden">{shortPK} · </span>
             {v.confidence.tier}
           </span>
         </div>
-        <span className="text-xs font-semibold tabular-nums" style={{ color: "var(--fg-muted)" }}>
-          {formatKm(nearest.distanceKm)} · {approxLatencyMs(nearest.distanceKm).toFixed(1)} ms
-        </span>
         <span
-          className="vm-display text-right tabular-nums"
+          className="vm-display whitespace-nowrap text-right tabular-nums sm:order-last"
           style={{ color: "var(--accent-2)", letterSpacing: "-0.025em", fontWeight: 800, fontSize: 18 }}
         >
           {formatPct(nearest.stakeShare, 4)}
+        </span>
+        <span
+          className="col-start-2 col-end-4 text-xs font-semibold tabular-nums sm:col-auto"
+          style={{ color: "var(--fg-muted)" }}
+        >
+          {formatKm(nearest.distanceKm)} · {approxLatencyMs(nearest.distanceKm).toFixed(1)} ms
         </span>
       </button>
     </li>
@@ -787,49 +793,50 @@ function ValidatorRow({
       <button
         type="button"
         onClick={onPick}
-        className="grid w-full grid-cols-[40px_140px_1fr_120px_100px] items-center gap-4 border-b px-5 py-3 text-left transition hover:opacity-80"
+        className="grid w-full grid-cols-[36px_1fr_auto] items-center gap-x-3 gap-y-1 border-b px-4 py-3 text-left transition hover:opacity-80 sm:grid-cols-[40px_140px_1fr_120px_100px] sm:gap-4 sm:px-5"
         style={{
           borderColor: "var(--border)",
           background: isSelected ? "color-mix(in srgb, var(--accent) 25%, transparent)" : "transparent",
         }}
       >
         <span
-          className="grid h-7 min-w-[28px] place-items-center px-2 text-[11px] font-bold"
+          className="row-span-2 grid h-7 min-w-[28px] place-items-center px-2 text-[11px] font-bold sm:row-span-1"
           style={{ background: swatch.bg, color: swatch.fg, borderRadius: "6px" }}
         >
           {String(rank).padStart(2, "0")}
         </span>
         <span
-          className="text-xs tabular-nums"
+          className="hidden text-xs tabular-nums sm:inline"
           style={{ color: "var(--fg-muted)", fontFamily: "var(--font-mono)" }}
           title={validator.pubkey}
         >
           {shortPK}
         </span>
-        <div className="flex flex-col">
+        <div className="flex min-w-0 flex-col">
           <span
-            className="vm-display text-sm font-bold"
+            className="vm-display truncate text-sm font-bold"
             style={{ color: "var(--fg)", letterSpacing: "-0.015em" }}
           >
             {place}
           </span>
           <span
-            className="text-[10px] font-bold uppercase tracking-[0.18em]"
-            style={{ color: "var(--fg-subtle)" }}
+            className="truncate text-[10px] font-bold uppercase tracking-[0.18em]"
+            style={{ color: "var(--fg-subtle)", fontFamily: "var(--font-mono)" }}
           >
+            <span className="sm:hidden">{shortPK} · </span>
             {validator.confidence.tier}
             {validator.location.asn ? ` · AS${validator.location.asn.number}` : ""}
             {validator.delinquent ? " · delinquent" : ""}
           </span>
         </div>
         <span
-          className="vm-display text-right tabular-nums"
+          className="vm-display whitespace-nowrap text-right tabular-nums"
           style={{ color: "var(--accent-2)", letterSpacing: "-0.025em", fontWeight: 800, fontSize: 18 }}
         >
           {formatPct(share, 4)}
         </span>
         <span
-          className="text-xs font-semibold tabular-nums"
+          className="col-start-2 col-end-4 whitespace-nowrap text-xs font-semibold tabular-nums sm:col-auto sm:text-right"
           style={{ color: "var(--fg-muted)", fontFamily: "var(--font-mono)" }}
         >
           {formatSolShort(sol)} SOL
@@ -943,16 +950,16 @@ function ProviderRow({
   const widthPct = Math.max(0, Math.min(100, share * 100));
   return (
     <li className="border-b last:border-b-0" style={{ borderColor: "var(--border)" }}>
-      <div className="grid grid-cols-[44px_1fr_120px_72px_84px] items-center gap-3 px-4 py-2.5">
+      <div className="grid grid-cols-[36px_1fr_auto] items-center gap-x-3 gap-y-2 px-4 py-2.5 sm:grid-cols-[44px_1fr_120px_72px_84px] sm:gap-3">
         <span
-          className="grid h-7 place-items-center text-[11px] font-bold"
+          className="row-span-2 grid h-7 place-items-center px-1 text-[11px] font-bold sm:row-span-1"
           style={{ background: swatch.bg, color: swatch.fg, borderRadius: "6px" }}
         >
           {String(rank).padStart(2, "0")}
         </span>
-        <div className="flex flex-col">
+        <div className="flex min-w-0 flex-col">
           <span
-            className="vm-display text-sm font-bold"
+            className="vm-display truncate text-sm font-bold"
             style={{ color: "var(--fg)", letterSpacing: "-0.015em", fontFamily: "var(--font-mono)" }}
           >
             {provider.provider}
@@ -964,21 +971,24 @@ function ProviderRow({
             {formatNumber(provider.validators)} validators
           </span>
         </div>
-        {/* Inline bar */}
-        <div className="h-2.5 w-full" style={{ background: "var(--border)", borderRadius: "999px" }}>
+        <span
+          className="vm-display whitespace-nowrap text-right tabular-nums"
+          style={{ color: "var(--accent-2)", letterSpacing: "-0.025em", fontWeight: 800, fontSize: 16 }}
+        >
+          {formatPct(share)}
+        </span>
+        {/* Inline bar — full row on mobile, dedicated column on sm+ */}
+        <div
+          className="col-start-2 col-end-4 h-2 w-full sm:col-start-3 sm:col-end-4 sm:h-2.5"
+          style={{ background: "var(--border)", borderRadius: "999px", order: 0 }}
+        >
           <div
             className="h-full"
             style={{ width: `${widthPct}%`, background: swatch.bg, borderRadius: "999px" }}
           />
         </div>
         <span
-          className="vm-display text-right tabular-nums"
-          style={{ color: "var(--accent-2)", letterSpacing: "-0.025em", fontWeight: 800, fontSize: 16 }}
-        >
-          {formatPct(share)}
-        </span>
-        <span
-          className="text-right text-xs font-semibold tabular-nums"
+          className="hidden whitespace-nowrap text-right text-xs font-semibold tabular-nums sm:inline"
           style={{ color: "var(--fg-muted)", fontFamily: "var(--font-mono)" }}
         >
           {formatSolShort(sol)} SOL
