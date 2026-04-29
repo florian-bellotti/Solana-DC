@@ -90,19 +90,22 @@ export function ValidatorDetail({ validator, onClose, totalSol, candidate }: Pro
   const [enriched, setEnriched] = useState<StoredValidator | null>(null);
   const [enriching, setEnriching] = useState(false);
 
-  // Reset the "Copied!" badge when a different validator is selected. Both
-  // sides normalized to null so we don't loop on `undefined !== null`.
+  // Reset transient drawer state during render when a different validator is
+  // selected — including the `enriching` flag so the loader shows immediately,
+  // before the fetch effect has a chance to run. Setting it inside the effect
+  // body would cascade an extra render (and trip
+  // `react-hooks/set-state-in-effect`).
   const currentPubkey = validator?.pubkey ?? null;
   if (currentPubkey !== trackedPubkey) {
     setTrackedPubkey(currentPubkey);
     setCopied(false);
     setEnriched(null);
+    setEnriching(currentPubkey !== null);
   }
 
   useEffect(() => {
     if (!validator) return;
     let cancelled = false;
-    setEnriching(true);
     fetch(`/api/validators/${encodeURIComponent(validator.pubkey)}`, { cache: "no-store" })
       .then((r) => (r.ok ? r.json() : null))
       .then((full: StoredValidator | null) => {
@@ -132,7 +135,10 @@ export function ValidatorDetail({ validator, onClose, totalSol, candidate }: Pro
   // across renders. `effective` falls back to the list-row payload while the
   // signals fetch is in flight.
   const effective: StoredValidator | null = enriched ?? validator;
-  const signalsRaw = (effective?.signals ?? []) as SignalLike[];
+  // Memoize from the underlying signals array so the `signalsRaw` literal
+  // doesn't shift identity on every render.
+  const effectiveSignals = effective?.signals;
+  const signalsRaw = useMemo<SignalLike[]>(() => (effectiveSignals ?? []) as SignalLike[], [effectiveSignals]);
   const pings = useMemo(() => signalsRaw.filter(isActivePingSignal), [signalsRaw]);
   const sortedPings = useMemo(
     () => [...pings].sort((a, b) => a.rtt_ms - b.rtt_ms),
