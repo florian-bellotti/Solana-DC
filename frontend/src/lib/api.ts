@@ -1,18 +1,9 @@
 import "server-only";
 
-import type { CountryListResponse, ProviderListResponse, ScanRun, StoredValidator, ValidatorListResponse } from "./types";
+import type { ProviderListResponse, ScanRun, StoredValidator, ValidatorListResponse } from "./types";
 
 const backendUrl = process.env.BACKEND_URL ?? "http://127.0.0.1:8080";
 const revalidate = Number(process.env.BACKEND_REVALIDATE_SECONDS ?? "300");
-
-interface ListParams {
-  limit?: number;
-  offset?: number;
-  minConfidence?: number;
-  tier?: string;
-  country?: string;
-  city?: string;
-}
 
 async function fetchJson<T>(path: string, params?: Record<string, string | number | undefined>): Promise<T> {
   const url = new URL(path, backendUrl);
@@ -46,20 +37,9 @@ function normalizeValidator(raw: StoredValidator): StoredValidator {
   return raw;
 }
 
-export async function listValidators(params: ListParams = {}): Promise<ValidatorListResponse> {
-  const resp = await fetchJson<ValidatorListResponse>("/v1/validators", {
-    limit: params.limit,
-    offset: params.offset,
-    min_confidence: params.minConfidence,
-    tier: params.tier,
-    country: params.country,
-    city: params.city,
-  });
+export async function listValidators(): Promise<ValidatorListResponse> {
+  const resp = await fetchJson<ValidatorListResponse>("/v1/validators");
   return { ...resp, items: resp.items.map(normalizeValidator) };
-}
-
-export async function listCountries(): Promise<CountryListResponse> {
-  return fetchJson<CountryListResponse>("/v1/locations/countries");
 }
 
 export async function listProviders(): Promise<ProviderListResponse> {

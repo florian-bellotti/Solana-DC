@@ -6,17 +6,15 @@ import { ValidatorDetail } from "./ValidatorDetail";
 import { GridModularShell } from "./shells/GridModularShell";
 import type { ColocationAnalysis, ColocationCandidate, ShellProps } from "./shells/types";
 import { colocationCoverage, computeStats, nearestValidators } from "@/lib/stats";
-import type { ConfidenceTier, CountryCount, ProviderStake, ScanRun, StoredValidator } from "@/lib/types";
+import type { ProviderStake, ScanRun, StoredValidator } from "@/lib/types";
 
 interface DesignShellProps {
   validators: StoredValidator[];
   total: number;
-  countries: CountryCount[];
   providers: ProviderStake[];
   totalProviderStakeLamports: number;
   latestScan: ScanRun | null;
   backendError: string | null;
-  filters: { country?: string; tier?: ConfidenceTier };
 }
 
 /**

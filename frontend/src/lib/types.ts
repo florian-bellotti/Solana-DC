@@ -87,15 +87,6 @@ export interface ScanRun {
   error_message: string | null;
 }
 
-export interface CountryCount {
-  country: string;
-  count: number;
-}
-
-export interface CountryListResponse {
-  items: CountryCount[];
-}
-
 export interface ProviderStake {
   provider: string;
   validators: number;

@@ -1,7 +1,6 @@
 "use client";
 
 import { ClusterWorldMap } from "../ClusterWorldMap";
-import { Filters } from "../Filters";
 import {
   approxLatencyMs,
   formatKm,
@@ -29,10 +28,8 @@ const SWATCHES = [
 export function GridModularShell({
   validators,
   total,
-  countries,
   providers,
   totalProviderStakeLamports,
-  filters,
   latestScan,
   backendError,
   stats,
@@ -307,9 +304,6 @@ export function GridModularShell({
           label="All validators"
           sub={`${formatNumber(allSorted.length)} of ${formatNumber(total)}, sorted by stake`}
         />
-        <Cell tone="white">
-          <Filters countries={countries} initial={filters} />
-        </Cell>
         <div className="mt-3">
           <Cell tone="white" pad={false}>
             <ul>
