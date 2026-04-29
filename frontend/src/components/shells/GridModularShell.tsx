@@ -662,8 +662,9 @@ function DatacenterCell({
             <span
               className="text-[10px] font-bold uppercase tracking-[0.2em]"
               style={{ opacity: 0.7 }}
+              title={`Top ${rank} facilities together hold ${formatPct(cumulative)} of stake`}
             >
-              ↳ {formatPct(cumulative)} cum
+              top {rank} = {formatPct(cumulative)}
             </span>
           </div>
           <div>

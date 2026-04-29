@@ -114,28 +114,8 @@ interface Cluster {
    *  proportion when the user toggles the donut metric to "count". */
   countShare: number;
   stakeShare: number;
-  dominantTier: ConfidenceTier;
   members: MapMarker[];
   isSingleton: boolean;
-}
-
-function dominantTier(members: MapMarker[]): ConfidenceTier {
-  const totals: Record<ConfidenceTier, number> = {
-    datacenter: 0,
-    city: 0,
-    country: 0,
-    unknown: 0,
-  };
-  for (const m of members) totals[m.tier] += m.stakeLamports;
-  let best: ConfidenceTier = "unknown";
-  let max = -1;
-  (Object.keys(totals) as ConfidenceTier[]).forEach((t) => {
-    if (totals[t] > max) {
-      max = totals[t];
-      best = t;
-    }
-  });
-  return best;
 }
 
 function buildClusters(markers: MapMarker[], zoom: number): Cluster[] {
@@ -181,7 +161,6 @@ function buildClusters(markers: MapMarker[], zoom: number): Cluster[] {
       count,
       countShare: 0, // back-filled below once we know the grand total
       stakeShare,
-      dominantTier: dominantTier(members),
       members,
       isSingleton: count === 1,
     });
@@ -226,6 +205,11 @@ function metricLabel(cluster: Cluster, metric: ClusterMetric): string {
 }
 
 // SVG markup as a string — MapLibre's Marker takes a raw HTMLElement.
+//
+// Cluster donuts intentionally use a neutral fill (var(--fg)) — confidence
+// tiers describe individual validators, not aggregates, so colouring a donut
+// by its dominant tier read as "every cluster is green" in practice and
+// confused users. Tier colours live on singleton + beeswarm point markers.
 function donutSVG(cluster: Cluster, metric: ClusterMetric): string {
   const size = donutSize(cluster);
   const label = metricLabel(cluster, metric);
@@ -236,7 +220,7 @@ function donutSVG(cluster: Cluster, metric: ClusterMetric): string {
   const share = metric === "count" ? cluster.countShare : cluster.stakeShare;
   const dash = c * Math.min(1, Math.max(0, share));
   const fontSize = Math.max(11, size * 0.34);
-  const tierColor = `var(--confidence-${cluster.dominantTier})`;
+  const arcColor = "var(--fg)";
   const total = size * 1.4;
   const cx = total / 2;
   const cy = total / 2;
@@ -249,8 +233,8 @@ function donutSVG(cluster: Cluster, metric: ClusterMetric): string {
          style="overflow:visible; filter: drop-shadow(0 2px 4px rgba(10,10,10,0.30))">
       ${halo}
       <circle cx="${cx}" cy="${cy}" r="${half}" fill="var(--bg-elevated)" stroke="rgba(10,10,10,0.45)" stroke-width="1.2" />
-      <circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="${tierColor}" stroke-opacity="0.20" stroke-width="${stroke}" />
-      <circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="${tierColor}" stroke-width="${stroke}"
+      <circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="${arcColor}" stroke-opacity="0.14" stroke-width="${stroke}" />
+      <circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="${arcColor}" stroke-width="${stroke}"
               stroke-dasharray="${dash} ${c}" stroke-linecap="butt" transform="rotate(-90 ${cx} ${cy})" />
       <text x="${cx}" y="${cy + 1}" text-anchor="middle" dominant-baseline="middle" fill="var(--fg)"
             style="font-family: var(--font-display); font-weight: 800; letter-spacing: -0.04em; font-size: ${fontSize}px">
