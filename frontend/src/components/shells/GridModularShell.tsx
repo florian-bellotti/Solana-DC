@@ -15,7 +15,6 @@ import type {
   ContinentRollup,
   CoverageBand,
   DatacenterRollup,
-  DecentralizationStats,
   NearestValidator,
   UnderRepresentedMarket,
   ValidatorStats,
@@ -100,9 +99,8 @@ export function GridModularShell({
         {/* Headline — left column, spans both rows on md+. */}
         <Cell className="col-span-12 md:col-span-7 md:row-span-2 min-h-[320px] sm:min-h-[400px] md:min-h-[460px]" tone="cream">
           <DotPattern color="var(--fg)" opacity={0.08} corner="br" size={220} />
-          <div className="relative z-10 flex h-full flex-col justify-between gap-6">
+          <div className="relative z-10 flex h-full flex-col justify-between">
             <HeroHeadline view={view} />
-            <HeroSubtitle view={view} stats={stats} decentralization={decentralization} />
           </div>
         </Cell>
 
@@ -1149,31 +1147,33 @@ function ViewToggle({ view }: { view: DashboardView }) {
   );
 }
 
+// Both views render the same headline geometry — 4 lines, third one
+// highlighted. Identical typography (clamp range, line-height, letter-
+// spacing) so the hero cell reflows to the exact same height when the
+// user toggles views.
+const HEADLINE_STYLE: React.CSSProperties = {
+  fontSize: "clamp(44px, 8.4vw, 124px)",
+  lineHeight: 0.88,
+  fontWeight: 800,
+  letterSpacing: "-0.05em",
+  color: "var(--fg)",
+};
+
+const HIGHLIGHT_STYLE: React.CSSProperties = {
+  background: "var(--accent)",
+  color: "var(--accent-fg)",
+  marginLeft: "-0.5rem",
+  paddingLeft: "0.5rem",
+  paddingRight: "0.5rem",
+};
+
 function HeroHeadline({ view }: { view: DashboardView }) {
   if (view === "decentralization") {
     return (
-      <h1
-        className="vm-display"
-        style={{
-          fontSize: "clamp(40px, 7.4vw, 108px)",
-          lineHeight: 0.9,
-          fontWeight: 800,
-          letterSpacing: "-0.05em",
-          color: "var(--fg)",
-        }}
-      >
+      <h1 className="vm-display" style={HEADLINE_STYLE}>
         Where<br />
         stake<br />
-        <span
-          className="inline-block px-2"
-          style={{
-            background: "var(--accent)",
-            color: "var(--accent-fg)",
-            marginLeft: "-0.5rem",
-            paddingLeft: "0.5rem",
-            paddingRight: "0.5rem",
-          }}
-        >
+        <span className="inline-block px-2" style={HIGHLIGHT_STYLE}>
           actually
         </span>
         <br />
@@ -1182,57 +1182,15 @@ function HeroHeadline({ view }: { view: DashboardView }) {
     );
   }
   return (
-    <h1
-      className="vm-display"
-      style={{
-        fontSize: "clamp(44px, 8.4vw, 124px)",
-        lineHeight: 0.88,
-        fontWeight: 800,
-        letterSpacing: "-0.05em",
-        color: "var(--fg)",
-      }}
-    >
+    <h1 className="vm-display" style={HEADLINE_STYLE}>
       Find<br />
       your spot<br />
-      <span
-        className="inline-block px-2"
-        style={{
-          background: "var(--accent)",
-          color: "var(--accent-fg)",
-          marginLeft: "-0.5rem",
-          paddingLeft: "0.5rem",
-          paddingRight: "0.5rem",
-        }}
-      >
+      <span className="inline-block px-2" style={HIGHLIGHT_STYLE}>
         next to
       </span>
       <br />
       the stake
     </h1>
-  );
-}
-
-function HeroSubtitle({
-  view,
-  stats,
-  decentralization,
-}: {
-  view: DashboardView;
-  stats: ValidatorStats;
-  decentralization: DecentralizationStats;
-}) {
-  if (view !== "decentralization") return null;
-  const top3 = decentralization.continents.slice(0, 3);
-  const top3Share = top3.reduce((s, c) => s + c.stakeShare, 0);
-  const proven =
-    stats.stakeShareByTier.datacenter + stats.stakeShareByTier.city;
-  return (
-    <div className="text-sm font-semibold" style={{ color: "var(--fg-muted)", maxWidth: 460 }}>
-      <span style={{ color: "var(--fg)" }}>
-        {formatPct(top3Share)} of stake on {top3.length} continents.
-      </span>{" "}
-      {formatPct(proven)} of it is provably located to a real city or facility — bound by sub-3 ms RTT, not self-reports.
-    </div>
   );
 }
 
