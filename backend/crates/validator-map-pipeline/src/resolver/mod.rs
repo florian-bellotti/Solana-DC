@@ -169,7 +169,15 @@ fn resolve_single(signals: &[Signal]) -> Resolved {
     let mut score: f32 = 0.05;
 
     if let Some((provider, region)) = cloud_hit {
-        location.datacenter = Some(synthetic_cloud_facility(&provider, &region));
+        // Use the already-resolved Location city/country so the synthetic
+        // cloud-range Facility carries readable geography (was empty
+        // strings, which produced "AWS us-west-2 ," top-facility rows).
+        location.datacenter = Some(synthetic_cloud_facility(
+            &provider,
+            &region,
+            location.city.as_deref().unwrap_or(""),
+            location.country.as_deref().unwrap_or(""),
+        ));
         tier = ConfidenceTier::Datacenter;
         score = 0.9;
     } else if let Some(hint) = hostname_dc.as_ref() {
@@ -481,13 +489,16 @@ fn pick_facility_country(facilities: &[&Facility]) -> Option<String> {
 }
 
 /// Returns a synthetic Facility describing a cloud region. peeringdb_id=0
-/// signals "not a peeringdb facility".
-fn synthetic_cloud_facility(provider: &str, region: &str) -> Facility {
+/// signals "not a peeringdb facility". `city` / `country` come from the
+/// already-resolved `Location` so a downstream consumer iterating only on
+/// `location.datacenter` still sees correct geography (e.g. AWS us-west-2
+/// + Boardman, US rather than the previous empty strings).
+fn synthetic_cloud_facility(provider: &str, region: &str, city: &str, country: &str) -> Facility {
     Facility {
         peeringdb_id: 0,
         name: format!("{provider} {region}"),
-        city: String::new(),
-        country: String::new(),
+        city: city.to_string(),
+        country: country.to_string(),
         latitude: None,
         longitude: None,
     }

@@ -676,7 +676,7 @@ function DatacenterCell({
               {dc.name}
             </div>
             <div className="mt-1 text-xs font-semibold" style={{ opacity: 0.85 }}>
-              {dc.city}, {dc.country}
+              {[dc.city, dc.country].filter(Boolean).join(", ") || "—"}
             </div>
           </div>
           <div
