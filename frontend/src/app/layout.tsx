@@ -12,7 +12,16 @@ const geistMono = Geist_Mono({
   subsets: ["latin"],
 });
 
-const siteUrl = process.env.NEXT_PUBLIC_SITE_URL ?? "http://localhost:3000";
+// Resolution order: explicit override → Vercel's production alias (stable
+// across redeploys) → the per-deployment URL (preview builds) → localhost.
+// Without this, the OG image emits as `http://localhost:3000/...` on Vercel
+// because Next resolves the metadata image relative to `metadataBase`, and
+// Telegram / Slack / X then refuse to fetch it.
+const siteUrl =
+  process.env.NEXT_PUBLIC_SITE_URL ??
+  (process.env.VERCEL_PROJECT_PRODUCTION_URL ? `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}` : undefined) ??
+  (process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL}` : undefined) ??
+  "http://localhost:3000";
 const description =
   "Every Solana mainnet validator, mapped to its physical datacenter. Plan deployments by stake-weighted reach and round-trip latency.";
 
