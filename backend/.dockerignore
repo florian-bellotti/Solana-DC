@@ -1,0 +1,10 @@
+target/
+data/
+cache/
+.env
+.env.*
+!profiles/
+*.sqlite
+*.sqlite-*
+*.mmdb
+.git/
