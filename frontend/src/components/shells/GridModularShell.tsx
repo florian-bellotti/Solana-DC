@@ -1,6 +1,7 @@
 "use client";
 
 import { ClusterWorldMap } from "../ClusterWorldMap";
+import { Filters } from "../Filters";
 import {
   approxLatencyMs,
   formatKm,
@@ -299,20 +300,25 @@ export function GridModularShell({
           label="All validators"
           sub={`${formatNumber(allSorted.length)} of ${formatNumber(total)}, sorted by stake`}
         />
-        <Cell tone="white" pad={false}>
-          <ul>
-            {allSorted.map((v, idx) => (
-              <ValidatorRow
-                key={v.pubkey}
-                rank={idx + 1}
-                validator={v}
-                totalSol={stats.totalSol}
-                isSelected={selectedPubkey === v.pubkey}
-                onPick={() => onSelect(v)}
-              />
-            ))}
-          </ul>
+        <Cell tone="white">
+          <Filters countries={countries} initial={filters} />
         </Cell>
+        <div className="mt-3">
+          <Cell tone="white" pad={false}>
+            <ul>
+              {allSorted.map((v, idx) => (
+                <ValidatorRow
+                  key={v.pubkey}
+                  rank={idx + 1}
+                  validator={v}
+                  totalSol={stats.totalSol}
+                  isSelected={selectedPubkey === v.pubkey}
+                  onPick={() => onSelect(v)}
+                />
+              ))}
+            </ul>
+          </Cell>
+        </div>
       </section>
 
       <footer
