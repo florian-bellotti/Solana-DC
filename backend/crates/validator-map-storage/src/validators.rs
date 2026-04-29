@@ -251,7 +251,6 @@ pub struct ProviderStake {
     pub stake_lamports: u64,
 }
 
-
 fn push_where(sql: &mut String, query: &ValidatorListQuery) {
     if query.min_confidence.is_some() {
         sql.push_str(" AND confidence_score >= ?");

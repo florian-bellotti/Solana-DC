@@ -35,7 +35,7 @@ pub async fn globalping_adaptive_locate(
         } else {
             let Some((lat, lon)) = center else { break };
             let Some(rtt) = best_rtt_so_far else { break };
-            let radius_km = (rtt * KM_PER_MS_ONE_WAY * config.narrow_safety_factor).max(50.0).min(MAX_NARROW_RADIUS_KM);
+            let radius_km = (rtt * KM_PER_MS_ONE_WAY * config.narrow_safety_factor).clamp(50.0, MAX_NARROW_RADIUS_KM);
             registry.select_for_narrowing(lat, lon, radius_km, config.probes_per_pass, &used_cities).into_iter().cloned().collect()
         };
 

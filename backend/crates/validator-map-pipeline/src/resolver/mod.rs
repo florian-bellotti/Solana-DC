@@ -30,7 +30,11 @@ impl Resolver {
     /// target — a validator with gossip on AWS Ashburn but TPU in NYC should
     /// be reported as NYC.
     pub fn resolve_by_role(&self, _validator: &Validator, by_role: &EnrichmentByRole) -> (Location, Confidence) {
-        let g = if by_role.gossip.is_empty() { None } else { Some(resolve_single(&by_role.gossip)) };
+        let g = if by_role.gossip.is_empty() {
+            None
+        } else {
+            Some(resolve_single(&by_role.gossip))
+        };
         let t = if by_role.tpu.is_empty() { None } else { Some(resolve_single(&by_role.tpu)) };
         let r = if by_role.rpc.is_empty() { None } else { Some(resolve_single(&by_role.rpc)) };
 
@@ -224,7 +228,14 @@ fn resolve_single(signals: &[Signal]) -> Resolved {
             // 200 km cleanly catches inter-metro errors (Amsterdam vs
             // Frankfurt = 360 km, London vs NYC = 5570 km) without
             // false-firing on metro-area variants.
-            let same_city_or_near = match (&location.city, closest.probe_city, location.latitude, location.longitude, closest.probe_latitude, closest.probe_longitude) {
+            let same_city_or_near = match (
+                &location.city,
+                closest.probe_city,
+                location.latitude,
+                location.longitude,
+                closest.probe_latitude,
+                closest.probe_longitude,
+            ) {
                 (Some(have), Some(probe), _, _, _, _) if cities_match(have, probe) => true,
                 (_, _, Some(la), Some(lo), Some(pla), Some(plo)) => haversine_km(la, lo, pla, plo) <= 200.0,
                 _ => false,
@@ -824,7 +835,10 @@ mod tests {
 
         #[test]
         fn should_keep_country_tier_when_all_active_rtts_above_3ms() {
-            let signals = vec![Signal::Iptoasn(asn(0, Some("DE"))), active_ping(6151, "Frankfurt am Main", "DE", 50.11, 8.68, 5.5)];
+            let signals = vec![
+                Signal::Iptoasn(asn(0, Some("DE"))),
+                active_ping(6151, "Frankfurt am Main", "DE", 50.11, 8.68, 5.5),
+            ];
             let (location, confidence) = Resolver::new().resolve(&validator(), &signals);
             assert_eq!(confidence.tier, ConfidenceTier::Country);
             assert!(location.city.is_none());

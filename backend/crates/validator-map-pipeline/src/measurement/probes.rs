@@ -141,7 +141,14 @@ impl AnchorRegistry {
     /// `select_within_radius` which seeds from `anchors[0]` and tends to
     /// re-pick the same global spread on every narrowing pass when the
     /// radius is large.
-    pub fn select_for_narrowing(&self, center_lat: f64, center_lon: f64, radius_km: f64, n: usize, exclude_cities: &std::collections::BTreeSet<String>) -> Vec<&Anchor> {
+    pub fn select_for_narrowing(
+        &self,
+        center_lat: f64,
+        center_lon: f64,
+        radius_km: f64,
+        n: usize,
+        exclude_cities: &std::collections::BTreeSet<String>,
+    ) -> Vec<&Anchor> {
         let mut in_radius: Vec<(f64, &Anchor)> = self
             .anchors
             .iter()
