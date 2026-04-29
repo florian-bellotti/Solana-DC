@@ -1,6 +1,9 @@
-# validator-map full stack.
+# validator-map backend stack.
 #
-#   docker compose up -d                                # everything (api + frontend + scheduled scanner)
+# The frontend is deployed on Vercel and reaches this host at
+# http://72.61.93.60:8090 — set BACKEND_URL on Vercel to that value.
+#
+#   docker compose up -d                                # api + scheduled scanner
 #   docker compose --profile disambiguate up -d         # adds the Globalping --all run
 #   docker compose --profile disambiguate-ripe up -d    # adds the RIPE Atlas --all run
 #   docker compose logs -f scanner-disambiguate         # watch progress (or -ripe variant)
@@ -25,12 +28,11 @@ services:
     image: validator-map-backend:latest
     container_name: vmap-api
     command: ["validator-map-api"]
-    # The image rebinds the API to 0.0.0.0 inside the container; host
-    # exposure stays private via the localhost mapping below. Change to
-    # "0.0.0.0:8090:8080" only if you intentionally want to expose it.
-    # Host port 8090 → container port 8080 (the API binds to 8080 inside).
+    # Public exposure: the Vercel-hosted frontend reaches this API at
+    # http://72.61.93.60:8090. Host port 8090 → container port 8080 (the
+    # API binds to 0.0.0.0:8080 inside the image).
     ports:
-      - "127.0.0.1:8090:8080"
+      - "0.0.0.0:8090:8080"
     volumes:
       - ./backend/data:/app/data
       - ./backend/cache:/app/cache
@@ -114,19 +116,3 @@ services:
     environment:
       - RUST_LOG=info,validator_map=info,sqlx=warn
     restart: on-failure:50
-
-  # ---- Frontend (Next.js standalone) ------------------------------------------
-  frontend:
-    build:
-      context: ./frontend
-    image: validator-map-frontend:latest
-    container_name: vmap-frontend
-    ports:
-      - "3000:3000"
-    environment:
-      - BACKEND_URL=http://api:8080
-      - BACKEND_REVALIDATE_SECONDS=300
-      - NODE_ENV=production
-    depends_on:
-      - api
-    restart: unless-stopped

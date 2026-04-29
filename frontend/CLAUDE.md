@@ -11,7 +11,7 @@ pnpm build
 pnpm lint
 ```
 
-Set `BACKEND_URL` (default `http://127.0.0.1:8080`) and `BACKEND_REVALIDATE_SECONDS` (default `300`) in `.env.local` to point at a different backend. In the Docker compose stack, the frontend container reaches the backend at `http://api:8080` over the internal network.
+Set `BACKEND_URL` (default `http://127.0.0.1:8080`) and `BACKEND_REVALIDATE_SECONDS` (default `300`) in `.env.local` to point at a different backend. In production the frontend is deployed on Vercel and `BACKEND_URL` is set to `http://72.61.93.60:8090` (the host that runs the docker-compose backend stack). The variable is only read from server components (`src/lib/api.ts` is `server-only`), so the URL never reaches the browser and CORS is not a factor.
 
 ## Stack
 

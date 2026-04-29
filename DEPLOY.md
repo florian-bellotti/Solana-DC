@@ -1,17 +1,24 @@
 # validator-map — deployment
 
-A `docker-compose` stack with three (or four) services. Survives session
-disconnects via Docker's restart policies. Resumable: kill the disambiguate
-container at any time and the next start picks up where it stopped.
+A `docker-compose` stack of backend services on the host. The frontend is
+deployed separately on Vercel and reaches this host over the public internet
+at `http://72.61.93.60:8090`. Survives session disconnects via Docker's
+restart policies. Resumable: kill the disambiguate container at any time
+and the next start picks up where it stopped.
 
 ## Services
 
-| Service                  | What it does                                                      | Default                  |
-|--------------------------|-------------------------------------------------------------------|--------------------------|
-| `api`                    | Read-only HTTP API on `127.0.0.1:8090` (consumed by `frontend`)   | always on                |
-| `scanner`                | Phase-1 passive scan, every 6 h                                   | always on                |
-| `scanner-disambiguate`   | Phase-2 Globalping `--all` ping run, **resumable**                | only with profile        |
-| `frontend`               | Next.js standalone server on `0.0.0.0:3000`                       | always on                |
+| Service                  | What it does                                                       | Default                  |
+|--------------------------|--------------------------------------------------------------------|--------------------------|
+| `api`                    | Read-only HTTP API on `0.0.0.0:8090` (consumed by Vercel frontend) | always on                |
+| `scanner`                | Phase-1 passive scan, every 6 h                                    | always on                |
+| `scanner-disambiguate`   | Phase-2 Globalping `--all` ping run, **resumable**                 | only with profile        |
+
+The frontend is hosted on Vercel; configure `BACKEND_URL=http://72.61.93.60:8090`
+(and optionally `BACKEND_REVALIDATE_SECONDS=300`) in the Vercel project's
+environment variables. The frontend only talks to the backend from server
+components (`src/lib/api.ts` is `server-only`), so CORS is not involved and
+the value never leaks to the browser.
 
 State lives in two named volumes: `vmap_data` (SQLite DB) and `vmap_cache`
 (RDAP / PeeringDB / iptoasn / cloud-ranges / GeoLite2 mmdb).
@@ -61,13 +68,16 @@ every few weeks — provider ranges drift slowly.
 # Build everything
 docker compose build
 
-# Start the always-on services (api + scheduled scanner + frontend)
+# Start the always-on services (api + scheduled scanner)
 docker compose up -d
 
-# Verify
+# Verify (locally on the host, and from anywhere on the internet)
 curl http://127.0.0.1:8090/v1/health
-open http://<server-ip>:3000
+curl http://72.61.93.60:8090/v1/health
 ```
+
+The Vercel-deployed frontend will hit `http://72.61.93.60:8090` directly —
+make sure the host firewall allows inbound TCP on port 8090.
 
 ## Globalping disambiguate (Phase 2 — all 756 validators)
 
@@ -130,10 +140,9 @@ docker compose down -v
 
 - The api process binds **container** port 8080. The Dockerfile rewrites
   the profile's `bind` from `127.0.0.1:8080` to `0.0.0.0:8080` at build
-  time so the host's port mapping can reach it. Compose then maps host
-  port **8090** → container 8080 (`127.0.0.1:8090:8080`). Change the
-  host side to `0.0.0.0:8090:8080` only if the API needs to be reachable
-  from outside the host.
+  time so the host's port mapping can reach it. Compose maps host port
+  **8090** → container 8080 on `0.0.0.0:8090:8080` so the Vercel frontend
+  can reach it over the public internet at `http://72.61.93.60:8090`.
 - SQLite is single-writer: the `scanner` container is the only writer; api +
   scanner-disambiguate read (and disambiguate writes its own resolutions on
   the row it just pinged). Stay on this contract — concurrent writers will
