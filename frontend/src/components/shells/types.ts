@@ -1,5 +1,7 @@
-import type { ValidatorStats, NearestValidator, CoverageBand } from "@/lib/stats";
+import type { ValidatorStats, NearestValidator, CoverageBand, DecentralizationStats } from "@/lib/stats";
 import type { ProviderStake, ScanRun, StoredValidator } from "@/lib/types";
+
+export type DashboardView = "latency" | "decentralization";
 
 export interface ColocationCandidate {
   lat: number;
@@ -20,9 +22,11 @@ export interface ShellProps {
   latestScan: ScanRun | null;
   backendError: string | null;
   stats: ValidatorStats;
+  decentralization: DecentralizationStats;
   candidate: ColocationCandidate | null;
   onCandidateChange: (c: ColocationCandidate | null) => void;
   analysis: ColocationAnalysis | null;
   onSelect: (v: StoredValidator) => void;
   selectedPubkey: string | null;
+  view: DashboardView;
 }

@@ -4,8 +4,8 @@ import { useMemo, useState } from "react";
 
 import { ValidatorDetail } from "./ValidatorDetail";
 import { GridModularShell } from "./shells/GridModularShell";
-import type { ColocationAnalysis, ColocationCandidate, ShellProps } from "./shells/types";
-import { colocationCoverage, computeStats, nearestValidators } from "@/lib/stats";
+import type { ColocationAnalysis, ColocationCandidate, DashboardView, ShellProps } from "./shells/types";
+import { colocationCoverage, computeDecentralization, computeStats, nearestValidators } from "@/lib/stats";
 import type { ProviderStake, ScanRun, StoredValidator } from "@/lib/types";
 
 interface DesignShellProps {
@@ -15,6 +15,7 @@ interface DesignShellProps {
   totalProviderStakeLamports: number;
   latestScan: ScanRun | null;
   backendError: string | null;
+  view: DashboardView;
 }
 
 /**
@@ -27,6 +28,10 @@ export function DesignShell(props: DesignShellProps) {
   const [candidate, setCandidate] = useState<ColocationCandidate | null>(null);
 
   const stats = useMemo(() => computeStats(props.validators), [props.validators]);
+  const decentralization = useMemo(
+    () => computeDecentralization(props.validators, stats.totalSol),
+    [props.validators, stats.totalSol],
+  );
 
   const analysis: ColocationAnalysis | null = useMemo(() => {
     if (!candidate) return null;
@@ -40,6 +45,7 @@ export function DesignShell(props: DesignShellProps) {
   const shellProps: ShellProps = {
     ...props,
     stats,
+    decentralization,
     candidate,
     onCandidateChange: setCandidate,
     analysis,

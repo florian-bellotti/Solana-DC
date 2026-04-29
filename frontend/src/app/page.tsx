@@ -1,6 +1,7 @@
 import { DesignShell } from "@/components/DesignShell";
 import { getLatestScan, listProviders, listValidators } from "@/lib/api";
 import type { ProviderStake, ScanRun, StoredValidator } from "@/lib/types";
+import type { DashboardView } from "@/components/shells/types";
 
 export const dynamic = "force-dynamic";
 
@@ -34,8 +35,19 @@ async function loadPageData(): Promise<PageData> {
   }
 }
 
-export default async function Home() {
+function parseView(raw: string | string[] | undefined): DashboardView {
+  const v = Array.isArray(raw) ? raw[0] : raw;
+  return v === "decentralization" ? "decentralization" : "latency";
+}
+
+export default async function Home({
+  searchParams,
+}: {
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
+}) {
   const { items, total, providers, totalProviderStakeLamports, latestScan, backendError } = await loadPageData();
+  const params = await searchParams;
+  const view = parseView(params.view);
 
   return (
     <DesignShell
@@ -45,6 +57,7 @@ export default async function Home() {
       totalProviderStakeLamports={totalProviderStakeLamports}
       latestScan={latestScan}
       backendError={backendError}
+      view={view}
     />
   );
 }

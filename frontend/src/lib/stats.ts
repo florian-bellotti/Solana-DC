@@ -1,4 +1,5 @@
 import type { ConfidenceTier, Location, StoredValidator } from "./types";
+import { CONTINENT_LABEL, continentOf, KEY_MARKETS, type Continent } from "./geo";
 
 const LAMPORTS_PER_SOL = 1_000_000_000;
 // Solana mainnet epoch length in slots. ~432,000 slots per epoch (~2 days at
@@ -265,8 +266,11 @@ export function formatSolShort(sol: number): string {
   return sol.toFixed(0);
 }
 
+// Locale-locked to en-US so the SSR output (server has no locale) matches the
+// client (which would otherwise use the browser locale and break hydration —
+// e.g. "1,428" vs "1 428").
 export function formatNumber(n: number): string {
-  return new Intl.NumberFormat().format(n);
+  return new Intl.NumberFormat("en-US").format(n);
 }
 
 export function formatPct(share: number, digits = 2): string {
@@ -286,6 +290,110 @@ export function expectedSlotsPerEpoch(stakeShare: number): number {
 export function expectedBlocksPerDay(stakeShare: number): number {
   // 1 epoch ≈ 2 days — half of slots/epoch is per day.
   return Math.round(stakeShare * SLOTS_PER_EPOCH * 0.5);
+}
+
+// ---------------------------------------------------------------------------
+// Decentralization view: per-continent rollups + under-represented markets
+// ---------------------------------------------------------------------------
+
+export interface ContinentRollup {
+  code: Continent;
+  label: string;
+  validators: number;
+  totalSol: number;
+  stakeShare: number;
+  uniqueCountries: number;
+}
+
+export interface UnderRepresentedMarket {
+  code: string;
+  population_m: number;
+  validators: number;
+  stakeShare: number;
+}
+
+export interface DecentralizationStats {
+  continents: ContinentRollup[];
+  underRepresented: UnderRepresentedMarket[];
+  /// Country code with the highest stake share + its share. The "winner".
+  topCountry: { code: string; stakeShare: number; validators: number } | null;
+  /// Number of countries holding ≥ 1 validator.
+  countriesWithStake: number;
+  /// Validator count and stake share of countries that have only one validator.
+  /// Useful for a "X countries hold their entire footprint on a single node" callout.
+  singleNodeCountries: number;
+}
+
+export function computeDecentralization(
+  validators: StoredValidator[],
+  totalSol: number,
+): DecentralizationStats {
+  const byContinent = new Map<Continent, { count: number; sol: number; countries: Set<string> }>();
+  const byCountry = new Map<string, { count: number; sol: number }>();
+
+  for (const v of validators) {
+    const code = v.location.country?.toUpperCase() ?? null;
+    const sol = v.stake_lamports / LAMPORTS_PER_SOL;
+    if (code) {
+      const cur = byCountry.get(code) ?? { count: 0, sol: 0 };
+      cur.count++;
+      cur.sol += sol;
+      byCountry.set(code, cur);
+    }
+    const continent = continentOf(code);
+    if (continent) {
+      const cur = byContinent.get(continent) ?? { count: 0, sol: 0, countries: new Set<string>() };
+      cur.count++;
+      cur.sol += sol;
+      if (code) cur.countries.add(code);
+      byContinent.set(continent, cur);
+    }
+  }
+
+  const continents: ContinentRollup[] = Array.from(byContinent.entries())
+    .map(([code, agg]) => ({
+      code,
+      label: CONTINENT_LABEL[code],
+      validators: agg.count,
+      totalSol: agg.sol,
+      stakeShare: totalSol > 0 ? agg.sol / totalSol : 0,
+      uniqueCountries: agg.countries.size,
+    }))
+    .sort((a, b) => b.stakeShare - a.stakeShare);
+
+  const underRepresented: UnderRepresentedMarket[] = KEY_MARKETS
+    .map((m) => {
+      const agg = byCountry.get(m.code);
+      const sol = agg?.sol ?? 0;
+      return {
+        code: m.code,
+        population_m: m.population_m,
+        validators: agg?.count ?? 0,
+        stakeShare: totalSol > 0 ? sol / totalSol : 0,
+      };
+    })
+    // Flag markets with ≤ 1 validator. The Foundation lever is precisely
+    // these gaps — large addressable population, ~zero validator footprint.
+    .filter((m) => m.validators <= 1)
+    .sort((a, b) => b.population_m - a.population_m);
+
+  let topCountry: DecentralizationStats["topCountry"] = null;
+  for (const [code, agg] of byCountry) {
+    const share = totalSol > 0 ? agg.sol / totalSol : 0;
+    if (!topCountry || share > topCountry.stakeShare) {
+      topCountry = { code, stakeShare: share, validators: agg.count };
+    }
+  }
+
+  const singleNodeCountries = Array.from(byCountry.values()).filter((a) => a.count === 1).length;
+
+  return {
+    continents,
+    underRepresented,
+    topCountry,
+    countriesWithStake: byCountry.size,
+    singleNodeCountries,
+  };
 }
 
 /**
