@@ -278,15 +278,7 @@ export function ValidatorDetail({ validator, onClose, totalSol, candidate }: Pro
             >
               DELINQUENT
             </span>
-          ) : (
-            <span
-              className="rounded-full border px-2 py-0.5 text-xs"
-              style={{ borderColor: "var(--border)", color: "var(--fg-muted)" }}
-              title="Currently voting on consensus"
-            >
-              Voting
-            </span>
-          )}
+          ) : null}
           {v.version ? (
             <span className="text-xs" style={{ color: "var(--fg-muted)", fontFamily: "var(--font-mono)" }}>
               {clientFromVersion(v.version) ? `${clientFromVersion(v.version)} ` : ""}
