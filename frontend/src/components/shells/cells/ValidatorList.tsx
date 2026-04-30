@@ -30,6 +30,12 @@ export function ValidatorList({
   onSelect: (validator: StoredValidator) => void;
 }) {
   const parentRef = useRef<HTMLDivElement>(null);
+  // `useVirtualizer` returns functions React Compiler can't memoize; the
+  // outputs we read (getTotalSize, getVirtualItems, measureElement) are
+  // consumed inline within this component and the ValidatorRowItem wrapper
+  // below re-creates props each render, so stale memoized values can't leak
+  // to a memoized child.
+  // eslint-disable-next-line react-hooks/incompatible-library
   const virtualizer = useVirtualizer({
     count: validators.length,
     getScrollElement: () => parentRef.current,

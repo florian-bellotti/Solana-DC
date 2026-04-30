@@ -47,7 +47,13 @@ function describeSignal(signal: SignalLike): { label: string; detail: string } {
     case "rdns":
       return { label: `rDNS${role}`, detail: String(signal.hostname ?? "") };
     case "rdap":
-      return { label: "RDAP", detail: `AS${signal.number} · ${signal.org}` };
+      // RDAP IP queries don't expose an ASN; the backend stores 0 as a
+      // sentinel so the org/country still surface. Hide the bogus AS0
+      // prefix in the user-facing audit trail.
+      return {
+        label: "RDAP",
+        detail: signal.number === 0 ? String(signal.org ?? "") : `AS${signal.number} · ${signal.org}`,
+      };
     case "iptoasn":
       return { label: "iptoasn", detail: `AS${signal.number} · ${signal.org}` };
     case "peeringdb_facility":

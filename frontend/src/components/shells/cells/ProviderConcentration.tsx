@@ -5,11 +5,20 @@ import { Cell } from "./Cell";
 import { SectionHeader } from "./SectionHeader";
 import { LAMPORTS_PER_SOL, SWATCHES } from "./tones";
 
+/// Single-provider stake share above which the section renders an explicit
+/// chain-halt warning banner. 50 % is the Byzantine-fault threshold for
+/// availability — past it, one operator's outage takes the network with it.
+const OVER_CONCENTRATED_THRESHOLD = 0.5;
+
 /**
  * Stake share per hosting provider. Surfaces concentration risk: on Solana
  * mainnet the top provider currently hosts a majority of stake — a single
  * point of failure worth knowing whether you're staking, operating a node,
  * or planning where to put neighbouring infrastructure.
+ *
+ * When the largest provider crosses {@link OVER_CONCENTRATED_THRESHOLD},
+ * an explicit warning banner is rendered above the section so the risk
+ * doesn't read as a stylistic colour change alone.
  */
 export function ProviderConcentration({
   index,
@@ -22,7 +31,7 @@ export function ProviderConcentration({
 }) {
   const top = providers[0];
   const topShare = top ? top.stake_lamports / totalStakeLamports : 0;
-  const overConcentrated = topShare > 0.5;
+  const overConcentrated = topShare > OVER_CONCENTRATED_THRESHOLD;
   return (
     <section>
       <SectionHeader
@@ -30,6 +39,35 @@ export function ProviderConcentration({
         label="Hosting concentration"
         sub={`Stake share by provider, attributed by TPU IP · top ${providers.length} of many`}
       />
+      {overConcentrated && top ? (
+        <div
+          role="alert"
+          className="mb-3 flex flex-wrap items-baseline gap-x-3 gap-y-1 border px-4 py-3 text-xs sm:text-sm"
+          style={{
+            borderColor: "var(--danger)",
+            background: "color-mix(in srgb, var(--danger) 10%, var(--bg-elevated))",
+            color: "var(--fg)",
+            borderRadius: "var(--radius)",
+          }}
+        >
+          <span
+            className="vm-display text-[10px] font-bold uppercase tracking-[0.22em]"
+            style={{ color: "var(--danger)" }}
+          >
+            ⚠ Single-operator chain-halt risk
+          </span>
+          <span style={{ color: "var(--fg)" }}>
+            <span className="font-semibold" style={{ fontFamily: "var(--font-mono)" }}>
+              {top.provider}
+            </span>{" "}
+            hosts{" "}
+            <span className="vm-display font-semibold" style={{ color: "var(--danger)" }}>
+              {formatPct(topShare)}
+            </span>{" "}
+            of staked validators — outage or coordinated action at this provider would stall finality.
+          </span>
+        </div>
+      ) : null}
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-[280px_1fr]">
         <Cell tone={overConcentrated ? "yellow" : "white"} pad>
           <div className="flex flex-col gap-1">

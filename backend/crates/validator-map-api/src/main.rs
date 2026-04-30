@@ -387,7 +387,7 @@ mod tests {
         let body = json_body(resp.into_body()).await;
         // total_stake_lamports is u64-as-string per the wire contract.
         assert_eq!(body["total_stake_lamports"], "3500");
-        assert!(body["items"].as_array().unwrap().len() >= 1);
+        assert!(!body["items"].as_array().unwrap().is_empty());
     }
 
     #[tokio::test]

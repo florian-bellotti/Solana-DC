@@ -65,26 +65,25 @@ export async function getValidator(pubkey: string): Promise<StoredValidator | nu
   // Always-fresh — the drawer surfaces ping latencies that are mutated by
   // ad-hoc `disambiguate` runs; serving the cached copy here would show
   // stale RTTs after a re-verify pass.
-  try {
-    const url = new URL(`/v1/validators/${encodeURIComponent(pubkey)}`, backendUrl);
-    const response = await fetch(url, {
-      cache: "no-store",
-      headers: { "accept": "application/json" },
-    });
-    if (response.status === 404) return null;
-    if (!response.ok) throw new Error(`backend /v1/validators/${pubkey} returned ${response.status}`);
-    return normalizeValidator((await response.json()) as WireValidator);
-  } catch (e) {
-    if (e instanceof Error && e.message.includes("404")) return null;
-    throw e;
-  }
+  const url = new URL(`/v1/validators/${encodeURIComponent(pubkey)}`, backendUrl);
+  const response = await fetch(url, {
+    cache: "no-store",
+    headers: { "accept": "application/json" },
+  });
+  if (response.status === 404) return null;
+  if (!response.ok) throw new Error(`backend /v1/validators/${pubkey} returned ${response.status}`);
+  return normalizeValidator((await response.json()) as WireValidator);
 }
 
 export async function getLatestScan(): Promise<ScanRun | null> {
-  try {
-    return await fetchJson<ScanRun>("/v1/scans/latest");
-  } catch (e) {
-    if (e instanceof Error && e.message.includes("404")) return null;
-    throw e;
-  }
+  // The backend returns 404 (not an empty body) when no scan has ever run.
+  // Treat that one status as "no data yet"; everything else propagates.
+  const url = new URL("/v1/scans/latest", backendUrl);
+  const response = await fetch(url, {
+    next: { revalidate },
+    headers: { "accept": "application/json" },
+  });
+  if (response.status === 404) return null;
+  if (!response.ok) throw new Error(`backend /v1/scans/latest returned ${response.status}`);
+  return (await response.json()) as ScanRun;
 }

@@ -583,7 +583,7 @@ fn matches_ip_dash_pattern(host: &str, tld: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use ipnet::IpNet;
-    use validator_map_common::{Asn, Validator};
+    use validator_map_common::Asn;
 
     use super::*;
 
@@ -593,18 +593,6 @@ mod tests {
     fn resolve_signals(signals: &[Signal]) -> (Location, Confidence) {
         let r = resolve_single(signals);
         (r.location, r.confidence)
-    }
-
-    fn validator() -> Validator {
-        Validator {
-            pubkey: "p".into(),
-            stake_lamports: 1,
-            delinquent: false,
-            gossip: None,
-            tpu: None,
-            rpc: None,
-            version: None,
-        }
     }
 
     fn asn(number: u32, country: Option<&str>) -> Asn {
