@@ -13,6 +13,7 @@ import {
   formatSolShort,
 } from "@/lib/stats";
 import type {
+  ClientRollup,
   ContinentRollup,
   CoverageBand,
   DatacenterRollup,
@@ -353,6 +354,18 @@ export function GridModularShell({
             <UnderRepresented
               index={analysis ? 4 : 3}
               markets={decentralization.underRepresented}
+            />
+          ) : null}
+
+          {/* ───── CLIENT DIVERSITY ───── */}
+          {decentralization.clients.length > 0 ? (
+            <ClientDiversity
+              index={
+                (analysis ? 4 : 3) +
+                (decentralization.underRepresented.length > 0 ? 1 : 0)
+              }
+              clients={decentralization.clients}
+              identifiedShare={decentralization.identifiedClientStakeShare}
             />
           ) : null}
         </>
@@ -1355,6 +1368,145 @@ function UnderRepresentedRow({
           style={{ color: "var(--fg-muted)", fontSize: 12, fontWeight: 600 }}
         >
           {formatPct(market.stakeShare)} of stake
+        </span>
+      </div>
+    </li>
+  );
+}
+
+/**
+ * Stake share per validator client family (Agave / Frankendancer /
+ * Firedancer / Unknown). Solana finalises with ⅔ stake, so a single client
+ * controlling > 66 % is a chain-halt risk if a critical bug ships in that
+ * client. We mirror the `ProviderConcentration` layout — concentration
+ * headline cell on the left, ranked rows with bars on the right — and flip
+ * the headline cell to yellow when the dominant client clears the
+ * supermajority threshold.
+ */
+function ClientDiversity({
+  index,
+  clients,
+  identifiedShare,
+}: {
+  index: number;
+  clients: ClientRollup[];
+  identifiedShare: number;
+}) {
+  const top = clients[0];
+  const overConcentrated = top ? top.stakeShare > 0.66 : false;
+  return (
+    <section>
+      <SectionHeader
+        index={index}
+        label="Client diversity"
+        sub={`Stake by validator client · ${formatPct(identifiedShare)} of stake runs an identified client`}
+      />
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-[280px_1fr]">
+        <Cell tone={overConcentrated ? "yellow" : "white"} pad>
+          <div className="flex flex-col gap-1">
+            <span
+              className="text-[10px] font-bold uppercase tracking-[0.18em]"
+              style={{ color: overConcentrated ? "rgba(0,0,0,0.65)" : "var(--fg-subtle)" }}
+            >
+              Dominant client
+            </span>
+            <span
+              className="vm-display text-3xl tabular-nums"
+              style={{ letterSpacing: "-0.025em", fontWeight: 800 }}
+            >
+              {top ? formatPct(top.stakeShare) : "—"}
+            </span>
+            <span className="text-sm font-semibold" style={{ fontFamily: "var(--font-mono)" }}>
+              {top?.client ?? "—"}
+            </span>
+            <span
+              className="text-xs"
+              style={{ color: overConcentrated ? "rgba(0,0,0,0.65)" : "var(--fg-muted)" }}
+            >
+              {top
+                ? `${formatNumber(top.validators)} validators · ${formatSolShort(top.totalSol)} SOL`
+                : ""}
+            </span>
+            {overConcentrated ? (
+              <span
+                className="mt-2 text-[10px] font-bold uppercase tracking-[0.18em]"
+                style={{ color: "rgba(0,0,0,0.75)" }}
+              >
+                Above ⅔ supermajority — single-client bug = chain halt risk
+              </span>
+            ) : null}
+          </div>
+        </Cell>
+        <Cell tone="white" pad={false}>
+          <ul className="flex flex-col">
+            {clients.map((c, idx) => (
+              <ClientRow
+                key={c.client}
+                rank={idx + 1}
+                client={c}
+                swatch={SWATCHES[idx % SWATCHES.length]}
+              />
+            ))}
+          </ul>
+        </Cell>
+      </div>
+    </section>
+  );
+}
+
+function ClientRow({
+  rank,
+  client,
+  swatch,
+}: {
+  rank: number;
+  client: ClientRollup;
+  swatch: { bg: string; fg: string };
+}) {
+  const widthPct = Math.max(0, Math.min(100, client.stakeShare * 100));
+  return (
+    <li className="border-b last:border-b-0" style={{ borderColor: "var(--border)" }}>
+      <div className="grid grid-cols-[36px_1fr_auto] items-center gap-x-3 gap-y-2 px-4 py-2.5 sm:grid-cols-[44px_1fr_120px_72px_84px] sm:gap-3">
+        <span
+          className="row-span-2 grid h-7 place-items-center px-1 text-[11px] font-bold sm:row-span-1"
+          style={{ background: swatch.bg, color: swatch.fg, borderRadius: "6px" }}
+        >
+          {String(rank).padStart(2, "0")}
+        </span>
+        <div className="flex min-w-0 flex-col">
+          <span
+            className="vm-display truncate text-sm font-bold"
+            style={{ color: "var(--fg)", letterSpacing: "-0.015em", fontFamily: "var(--font-mono)" }}
+          >
+            {client.client}
+          </span>
+          <span
+            className="text-[10px] font-bold uppercase tracking-[0.18em]"
+            style={{ color: "var(--fg-subtle)" }}
+          >
+            {formatNumber(client.validators)} validators
+          </span>
+        </div>
+        <span
+          className="vm-display whitespace-nowrap text-right tabular-nums"
+          style={{ color: "var(--accent-2)", letterSpacing: "-0.025em", fontWeight: 800, fontSize: 16 }}
+        >
+          {formatPct(client.stakeShare)}
+        </span>
+        <div
+          className="col-start-2 col-end-4 h-2 w-full sm:col-start-3 sm:col-end-4 sm:h-2.5"
+          style={{ background: "var(--border)", borderRadius: "999px", order: 0 }}
+        >
+          <div
+            className="h-full"
+            style={{ width: `${widthPct}%`, background: swatch.bg, borderRadius: "999px" }}
+          />
+        </div>
+        <span
+          className="hidden whitespace-nowrap text-right text-xs font-semibold tabular-nums sm:inline"
+          style={{ color: "var(--fg-muted)", fontFamily: "var(--font-mono)" }}
+        >
+          {formatSolShort(client.totalSol)} SOL
         </span>
       </div>
     </li>

@@ -4,14 +4,15 @@ import { useEffect, useMemo, useState } from "react";
 
 import { ConfidenceBadge } from "./ConfidenceBadge";
 import {
+  approxLatencyMs,
+  clientFromVersion,
   expectedBlocksPerDay,
   expectedSlotsPerEpoch,
+  formatKm,
   formatNumber,
   formatPct,
   formatSolShort,
   haversineKm,
-  approxLatencyMs,
-  formatKm,
 } from "@/lib/stats";
 import type { ActivePingLatency, IpRole, StoredValidator } from "@/lib/types";
 
@@ -19,19 +20,6 @@ const LAMPORTS_PER_SOL = 1_000_000_000;
 
 function shortPubkey(pk: string): string {
   return `${pk.slice(0, 6)}…${pk.slice(-6)}`;
-}
-
-// Heuristic mapping from the version string `getClusterNodes` returns to the
-// validator client. The Solana RPC reports a bare semver and never names the
-// client, so we infer it from the prefix:
-//   3.x / 4.x         → Agave (Anza)
-//   0.8xx.xxxxx       → Frankendancer (Firedancer/Agave hybrid)
-//   0.9xx.0-{rc,beta} → Firedancer
-function clientFromVersion(version: string): string | null {
-  if (/^[34]\./.test(version)) return "Agave";
-  if (/^0\.8\d{2}\./.test(version)) return "Frankendancer";
-  if (/^0\.9\d{2}\./.test(version)) return "Firedancer";
-  return null;
 }
 
 interface PeeringDbSignal {

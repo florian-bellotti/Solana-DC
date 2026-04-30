@@ -312,6 +312,30 @@ export interface UnderRepresentedMarket {
   stakeShare: number;
 }
 
+// Heuristic mapping from the bare semver `getClusterNodes` returns to a
+// validator client family. Solana RPC never names the client; we infer it
+// from the prefix:
+//   3.x / 4.x         → Agave (Anza)
+//   0.8xx.xxxxx       → Frankendancer (Firedancer/Agave consensus hybrid)
+//   0.9xx.0-{rc,beta} → Firedancer (full Jump rewrite)
+// Anything else falls through to `null` (rendered as "Unknown" in rollups).
+export function clientFromVersion(version: string | null | undefined): string | null {
+  if (!version) return null;
+  if (/^[34]\./.test(version)) return "Agave";
+  if (/^0\.8\d{2}\./.test(version)) return "Frankendancer";
+  if (/^0\.9\d{2}\./.test(version)) return "Firedancer";
+  return null;
+}
+
+export const CLIENT_UNKNOWN = "Unknown";
+
+export interface ClientRollup {
+  client: string; // "Agave" | "Frankendancer" | "Firedancer" | CLIENT_UNKNOWN
+  validators: number;
+  totalSol: number;
+  stakeShare: number;
+}
+
 export interface DecentralizationStats {
   continents: ContinentRollup[];
   underRepresented: UnderRepresentedMarket[];
@@ -322,6 +346,13 @@ export interface DecentralizationStats {
   /// Validator count and stake share of countries that have only one validator.
   /// Useful for a "X countries hold their entire footprint on a single node" callout.
   singleNodeCountries: number;
+  /// Stake + validator counts grouped by validator client family, sorted by
+  /// stake share desc. Always includes an `Unknown` bucket when at least one
+  /// validator reports a version we can't classify.
+  clients: ClientRollup[];
+  /// Share of stake on validators whose client we could identify (i.e. not
+  /// `Unknown`). Useful for "X% of stake runs identifiable client Y" framing.
+  identifiedClientStakeShare: number;
 }
 
 export function computeDecentralization(
@@ -330,6 +361,7 @@ export function computeDecentralization(
 ): DecentralizationStats {
   const byContinent = new Map<Continent, { count: number; sol: number; countries: Set<string> }>();
   const byCountry = new Map<string, { count: number; sol: number }>();
+  const byClient = new Map<string, { count: number; sol: number }>();
 
   for (const v of validators) {
     const code = v.location.country?.toUpperCase() ?? null;
@@ -348,6 +380,11 @@ export function computeDecentralization(
       if (code) cur.countries.add(code);
       byContinent.set(continent, cur);
     }
+    const client = clientFromVersion(v.version) ?? CLIENT_UNKNOWN;
+    const clientCur = byClient.get(client) ?? { count: 0, sol: 0 };
+    clientCur.count++;
+    clientCur.sol += sol;
+    byClient.set(client, clientCur);
   }
 
   const continents: ContinentRollup[] = Array.from(byContinent.entries())
@@ -387,12 +424,27 @@ export function computeDecentralization(
 
   const singleNodeCountries = Array.from(byCountry.values()).filter((a) => a.count === 1).length;
 
+  const clients: ClientRollup[] = Array.from(byClient.entries())
+    .map(([client, agg]) => ({
+      client,
+      validators: agg.count,
+      totalSol: agg.sol,
+      stakeShare: totalSol > 0 ? agg.sol / totalSol : 0,
+    }))
+    .sort((a, b) => b.stakeShare - a.stakeShare);
+
+  const identifiedClientStakeShare = clients
+    .filter((c) => c.client !== CLIENT_UNKNOWN)
+    .reduce((acc, c) => acc + c.stakeShare, 0);
+
   return {
     continents,
     underRepresented,
     topCountry,
     countriesWithStake: byCountry.size,
     singleNodeCountries,
+    clients,
+    identifiedClientStakeShare,
   };
 }
 
