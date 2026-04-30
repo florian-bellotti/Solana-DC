@@ -21,6 +21,31 @@ function shortPubkey(pk: string): string {
   return `${pk.slice(0, 6)}…${pk.slice(-6)}`;
 }
 
+// Heuristic mapping from the version string `getClusterNodes` returns to the
+// validator client. The Solana RPC reports a bare semver and never names the
+// client, so we infer it from the prefix:
+//   3.x / 4.x         → Agave (Anza)
+//   0.8xx.xxxxx       → Frankendancer (Firedancer/Agave hybrid)
+//   0.9xx.0-{rc,beta} → Firedancer
+function clientFromVersion(version: string): string | null {
+  if (/^[34]\./.test(version)) return "Agave";
+  if (/^0\.8\d{2}\./.test(version)) return "Frankendancer";
+  if (/^0\.9\d{2}\./.test(version)) return "Firedancer";
+  return null;
+}
+
+interface PeeringDbSignal {
+  type: "peeringdb_facility";
+  peeringdb_id: number;
+  name: string;
+  city: string;
+  country: string;
+}
+
+function isPeeringDbSignal(s: SignalLike): s is SignalLike & PeeringDbSignal {
+  return s.type === "peeringdb_facility" && typeof s.peeringdb_id === "number";
+}
+
 interface SignalLike {
   type?: string;
   ip_role?: IpRole;
@@ -256,11 +281,12 @@ export function ValidatorDetail({ validator, onClose, totalSol, candidate }: Pro
         </p>
 
         <div className="flex flex-wrap items-center gap-2">
-          <ConfidenceBadge tier={confidence.tier} score={confidence.score} />
+          <ConfidenceBadge tier={confidence.tier} />
           {v.delinquent ? (
             <span
               className="rounded-full border px-2 py-0.5 text-xs font-semibold"
               style={{ borderColor: "var(--danger)", color: "var(--danger)" }}
+              title="Has not voted on consensus recently"
             >
               DELINQUENT
             </span>
@@ -268,12 +294,14 @@ export function ValidatorDetail({ validator, onClose, totalSol, candidate }: Pro
             <span
               className="rounded-full border px-2 py-0.5 text-xs"
               style={{ borderColor: "var(--border)", color: "var(--fg-muted)" }}
+              title="Currently voting on consensus"
             >
-              active
+              Voting
             </span>
           )}
           {v.version ? (
             <span className="text-xs" style={{ color: "var(--fg-muted)", fontFamily: "var(--font-mono)" }}>
+              {clientFromVersion(v.version) ? `${clientFromVersion(v.version)} ` : ""}
               v{v.version}
             </span>
           ) : null}
@@ -379,42 +407,10 @@ export function ValidatorDetail({ validator, onClose, totalSol, candidate }: Pro
           ]}
         />
 
-        <section className="flex flex-col gap-2">
-          <h3
-            className="vm-display text-xs uppercase tracking-wider"
-            style={{ color: "var(--fg-subtle)" }}
-          >
-            Enrichment audit trail
-          </h3>
-          {Array.isArray(signals) && signals.length > 0 ? (
-            <ul className="flex flex-col gap-1.5">
-              {signals.map((sig, idx) => {
-                const { label, detail } = describeSignal(sig as SignalLike);
-                return (
-                  <li
-                    key={idx}
-                    className="flex flex-col gap-0.5 border px-3 py-2 text-xs"
-                    style={{
-                      background: "var(--bg-elevated)",
-                      borderColor: "var(--border)",
-                      borderRadius: "var(--radius)",
-                      fontFamily: "var(--font-mono)",
-                    }}
-                  >
-                    <span className="font-semibold" style={{ color: "var(--accent)" }}>
-                      {label}
-                    </span>
-                    <span style={{ color: "var(--fg-muted)" }}>{detail}</span>
-                  </li>
-                );
-              })}
-            </ul>
-          ) : (
-            <p className="text-xs" style={{ color: "var(--fg-subtle)" }}>
-              No enrichment signals recorded.
-            </p>
-          )}
-        </section>
+        <AuditTrail
+          signals={(signals as SignalLike[]) ?? []}
+          matchedPeeringDbId={facility?.peeringdb_id ?? null}
+        />
 
         <section className="flex flex-wrap gap-2 pt-2">
           <ExternalLink href={`https://solscan.io/account/${v.pubkey}`} label="Solscan" />
@@ -451,6 +447,138 @@ function BigStat({ value, label, accent }: { value: string; label: string; accen
         {label}
       </div>
     </div>
+  );
+}
+
+/**
+ * Renders the per-validator enrichment trail.
+ *
+ * PeeringDB returns *every* facility for the validator's ASN — large carriers
+ * like Equinix or Telia surface 30–50+ facilities, only one of which is the
+ * validator's actual location. We collapse those into a single grouped entry
+ * (matched facility surfaced, the rest expandable) so the trail stays
+ * scannable.
+ */
+function AuditTrail({
+  signals,
+  matchedPeeringDbId,
+}: {
+  signals: SignalLike[];
+  matchedPeeringDbId: number | null;
+}) {
+  if (signals.length === 0) {
+    return (
+      <section className="flex flex-col gap-2">
+        <h3 className="vm-display text-xs uppercase tracking-wider" style={{ color: "var(--fg-subtle)" }}>
+          Enrichment audit trail
+        </h3>
+        <p className="text-xs" style={{ color: "var(--fg-subtle)" }}>
+          No enrichment signals recorded.
+        </p>
+      </section>
+    );
+  }
+
+  const peeringDb = signals.filter(isPeeringDbSignal);
+  const others = signals.filter((s) => !isPeeringDbSignal(s));
+
+  return (
+    <section className="flex flex-col gap-2">
+      <h3 className="vm-display text-xs uppercase tracking-wider" style={{ color: "var(--fg-subtle)" }}>
+        Enrichment audit trail
+      </h3>
+      <ul className="flex flex-col gap-1.5">
+        {others.map((sig, idx) => {
+          const { label, detail } = describeSignal(sig);
+          return (
+            <li
+              key={`o-${idx}`}
+              className="flex flex-col gap-0.5 border px-3 py-2 text-xs"
+              style={{
+                background: "var(--bg-elevated)",
+                borderColor: "var(--border)",
+                borderRadius: "var(--radius)",
+                fontFamily: "var(--font-mono)",
+              }}
+            >
+              <span className="font-semibold" style={{ color: "var(--accent)" }}>
+                {label}
+              </span>
+              <span style={{ color: "var(--fg-muted)" }}>{detail}</span>
+            </li>
+          );
+        })}
+        {peeringDb.length > 0 ? (
+          <PeeringDbGroup facilities={peeringDb} matchedId={matchedPeeringDbId} />
+        ) : null}
+      </ul>
+    </section>
+  );
+}
+
+function PeeringDbGroup({
+  facilities,
+  matchedId,
+}: {
+  facilities: (SignalLike & PeeringDbSignal)[];
+  matchedId: number | null;
+}) {
+  const [expanded, setExpanded] = useState(false);
+  const matched = matchedId != null ? facilities.find((f) => f.peeringdb_id === matchedId) : undefined;
+  const rest = matched ? facilities.filter((f) => f.peeringdb_id !== matched.peeringdb_id) : facilities;
+
+  return (
+    <li
+      className="flex flex-col gap-1.5 border px-3 py-2 text-xs"
+      style={{
+        background: "var(--bg-elevated)",
+        borderColor: "var(--border)",
+        borderRadius: "var(--radius)",
+        fontFamily: "var(--font-mono)",
+      }}
+    >
+      <div className="flex items-baseline justify-between gap-2">
+        <span className="font-semibold" style={{ color: "var(--accent)" }}>
+          PeeringDB · {facilities.length} {facilities.length === 1 ? "facility" : "facilities"} for ASN
+        </span>
+        {rest.length > 0 ? (
+          <button
+            type="button"
+            onClick={() => setExpanded((x) => !x)}
+            className="hover:underline"
+            style={{ color: "var(--fg-subtle)", fontFamily: "var(--font-mono)" }}
+          >
+            {expanded ? "hide" : `show ${rest.length} more`}
+          </button>
+        ) : null}
+      </div>
+      <p style={{ color: "var(--fg-subtle)", fontFamily: "var(--font-body)" }}>
+        Every facility this validator&rsquo;s ASN operates from. Only the one matched to the
+        resolved location is the actual host; the rest are listed for audit.
+      </p>
+      {matched ? (
+        <div
+          className="flex flex-col gap-0.5 border-l-2 pl-2"
+          style={{ borderColor: "var(--accent)", color: "var(--fg)" }}
+        >
+          <span className="font-semibold" style={{ color: "var(--accent)" }}>
+            ✓ Matched · #{matched.peeringdb_id}
+          </span>
+          <span style={{ color: "var(--fg-muted)" }}>
+            {matched.name} · {matched.city}, {matched.country}
+          </span>
+        </div>
+      ) : null}
+      {expanded && rest.length > 0 ? (
+        <ul className="flex flex-col gap-0.5" style={{ color: "var(--fg-muted)" }}>
+          {rest.map((f) => (
+            <li key={f.peeringdb_id}>
+              #{f.peeringdb_id} · {f.name} · {f.city}, {f.country}
+            </li>
+          ))}
+        </ul>
+      ) : null}
+    </li>
   );
 }
 
@@ -569,29 +697,64 @@ function PingTable({ pings }: { pings: PingSignal[] }) {
             </tr>
           </thead>
           <tbody>
-            {pings.map((p, idx) => (
-              <tr
-                key={`${p.probe_id}-${idx}`}
-                className="border-t"
-                style={{
-                  borderColor: "var(--border)",
-                  background: idx === 0 ? "color-mix(in srgb, var(--accent) 6%, transparent)" : undefined,
-                }}
-              >
-                <td className="py-1 pr-2" style={{ color: idx === 0 ? "var(--accent)" : "var(--fg)" }}>
-                  {p.probe_city ?? "—"}
-                </td>
-                <td className="py-1 pr-2" style={{ color: "var(--fg-muted)" }}>
-                  {p.probe_country ?? "—"}
-                </td>
-                <td className="py-1 pr-2 text-right" style={{ color: idx === 0 ? "var(--accent)" : "var(--fg)" }}>
-                  {p.rtt_ms.toFixed(2)}
-                </td>
-                <td className="py-1 pr-2" style={{ color: "var(--fg-subtle)" }}>
-                  {(p.source ?? "ripe_atlas").replace(/_/g, " ")}
-                </td>
-              </tr>
-            ))}
+            {pings.map((p, idx) => {
+              const source = p.source ?? "ripe_atlas";
+              const isRipe = source === "ripe_atlas" && p.probe_id > 0;
+              const coords =
+                p.probe_latitude != null && p.probe_longitude != null
+                  ? `${p.probe_latitude.toFixed(2)},${p.probe_longitude.toFixed(2)}`
+                  : null;
+              const probeRef = isRipe ? `#${p.probe_id}` : null;
+              const subtitleParts = [probeRef, coords].filter(Boolean) as string[];
+              const tooltipParts = [
+                isRipe ? `RIPE Atlas probe ${p.probe_id}` : null,
+                p.probe_city && p.probe_country ? `${p.probe_city}, ${p.probe_country}` : null,
+                coords ? `${p.probe_latitude!.toFixed(4)}, ${p.probe_longitude!.toFixed(4)}` : null,
+              ].filter(Boolean) as string[];
+              return (
+                <tr
+                  key={`${p.probe_id}-${idx}`}
+                  className="border-t"
+                  title={tooltipParts.join(" • ")}
+                  style={{
+                    borderColor: "var(--border)",
+                    background: idx === 0 ? "color-mix(in srgb, var(--accent) 6%, transparent)" : undefined,
+                  }}
+                >
+                  <td className="py-1 pr-2" style={{ color: idx === 0 ? "var(--accent)" : "var(--fg)" }}>
+                    <div>{p.probe_city ?? "—"}</div>
+                    {subtitleParts.length > 0 && (
+                      <div className="text-[10px]" style={{ color: "var(--fg-subtle)" }}>
+                        {isRipe ? (
+                          <>
+                            <a
+                              href={`https://atlas.ripe.net/probes/${p.probe_id}/`}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="hover:underline"
+                            >
+                              {probeRef}
+                            </a>
+                            {coords && <span> · {coords}</span>}
+                          </>
+                        ) : (
+                          subtitleParts.join(" · ")
+                        )}
+                      </div>
+                    )}
+                  </td>
+                  <td className="py-1 pr-2 align-top" style={{ color: "var(--fg-muted)" }}>
+                    {p.probe_country ?? "—"}
+                  </td>
+                  <td className="py-1 pr-2 text-right align-top" style={{ color: idx === 0 ? "var(--accent)" : "var(--fg)" }}>
+                    {p.rtt_ms.toFixed(2)}
+                  </td>
+                  <td className="py-1 pr-2 align-top" style={{ color: "var(--fg-subtle)" }}>
+                    {source.replace(/_/g, " ")}
+                  </td>
+                </tr>
+              );
+            })}
           </tbody>
         </table>
       </div>

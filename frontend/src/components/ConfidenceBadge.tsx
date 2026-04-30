@@ -14,7 +14,7 @@ const LABELS: Record<ConfidenceTier, string> = {
   unknown: "Unknown",
 };
 
-export function ConfidenceBadge({ tier, score }: { tier: ConfidenceTier; score: number }) {
+export function ConfidenceBadge({ tier }: { tier: ConfidenceTier }) {
   const color = TIER_VAR[tier];
   return (
     <span
@@ -26,8 +26,7 @@ export function ConfidenceBadge({ tier, score }: { tier: ConfidenceTier; score: 
         borderRadius: "var(--radius-pill)",
       }}
     >
-      <span>{LABELS[tier]}</span>
-      <span style={{ fontFamily: "var(--font-mono)", opacity: 0.75 }}>{score.toFixed(2)}</span>
+      {LABELS[tier]}
     </span>
   );
 }
