@@ -27,6 +27,17 @@ export function DesignShell(props: DesignShellProps) {
   const [selected, setSelected] = useState<StoredValidator | null>(null);
   const [candidate, setCandidate] = useState<ColocationCandidate | null>(null);
 
+  // The deployment pin (and its "Reach" section) only makes sense in the
+  // latency view, so clear it when the user toggles. Done during render via
+  // the previous-prop pattern so React can restart cleanly without a wasted
+  // commit + cascading effect.
+  const [prevView, setPrevView] = useState(props.view);
+  if (prevView !== props.view) {
+    setPrevView(props.view);
+    setCandidate(null);
+    setSelected(null);
+  }
+
   const stats = useMemo(() => computeStats(props.validators), [props.validators]);
   const decentralization = useMemo(
     () => computeDecentralization(props.validators, stats.totalSol),
