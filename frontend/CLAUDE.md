@@ -28,7 +28,7 @@ Set `BACKEND_URL` (default `http://127.0.0.1:8080`) and `BACKEND_REVALIDATE_SECO
 - `src/app/api/validators/[pubkey]/route.ts` — Next route handler proxying the backend's single-validator endpoint with `cache: "no-store"` so the drawer always shows fresh active-ping signals.
 - `src/components/DesignShell.tsx` — top-level client shell, owns the selected-validator drawer + colocation candidate state, renders `GridModularShell` (Bento layout) and `ValidatorDetail` (drawer).
 - `src/components/shells/GridModularShell.tsx` — the Bento page: hero, stats strip, world map, coverage bands (when a candidate pin is dropped), top facilities, hosting concentration, decentralization view (choropleth + client diversity + concentration thresholds), and the full list. The `?view=` toggle is wired here through a small URL-synced `ViewToggle`.
-- `src/components/shells/cells/ProviderConcentration.tsx` — hosting providers ranked by stake share. Renders an explicit "single-operator chain-halt risk" banner above the section when the top provider's stake share crosses 50 %.
+- `src/components/shells/cells/ProviderConcentration.tsx` — hosting providers ranked by stake share. The "Largest provider" cell shifts to a yellow tone when the top provider's stake share crosses 50 %.
 - `src/components/ClusterWorldMap.tsx` — maplibre cluster donuts.
 - `src/components/ChoroplethWorldMap.tsx` — maplibre country-level choropleth used in the decentralization view.
 - `src/components/ValidatorDetail.tsx` — drawer; lazily fetches the full record (with `signals` audit + active-ping table).
