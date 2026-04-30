@@ -9,7 +9,7 @@ The project is split into two halves:
 | [`backend/`](backend/CLAUDE.md) | Rust workspace (5 crates, 2 binaries) — `axum`, `sqlx`, `tokio`, `reqwest`, `hickory-resolver`, `maxminddb` | Periodic scanner + private HTTP API. Resolves each validator to (datacenter / city / country / unknown) by combining rDNS, cloud IP-range matching, iptoasn, MaxMind GeoLite2, RDAP, PeeringDB, and on-demand active ping (RIPE Atlas / Globalping). |
 | [`frontend/`](frontend/CLAUDE.md) | Next.js 16 (App Router), React 19, Tailwind v4, maplibre-gl | Bento UI — world map, hosting concentration analytics, decentralization view, validator drawer with audit trail. |
 
-Backend writes JSON; frontend consumes it via a Next.js server-only boundary. The browser never touches the backend directly, so the API stays bound to localhost without auth.
+Backend writes JSON; frontend consumes it via a Next.js server-only boundary. The browser never touches the backend directly, so the wire format (lamports as strings, etc.) stays hidden from clients. A per-IP rate limit is the only access control on the public API surface.
 
 For production / server deployment, jump straight to [`DEPLOY.md`](DEPLOY.md).
 
@@ -82,19 +82,6 @@ chmod 600 backend/.env
 ```
 
 The same path applies to RIPE Atlas if you prefer that backend (`APP_RIPE_ATLAS_API_KEY`).
-
-### 4b. (Required for public deployment) API bearer token
-
-When the API binds to a publicly reachable interface (the docker-compose setup
-maps host port 8090 → container 8080 on `0.0.0.0`), gate it with a token:
-
-```bash
-echo "APP_API_TOKEN=$(openssl rand -hex 32)" >> backend/.env
-```
-
-Set the same value as `BACKEND_API_TOKEN` on the frontend (Vercel project env
-var, or `frontend/.env.local` for local dev). Local dev that talks to a
-loopback-bound API can leave both unset.
 
 ### 5. Run the stack (local dev)
 

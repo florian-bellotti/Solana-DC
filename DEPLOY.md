@@ -10,16 +10,15 @@ and the next start picks up where it stopped.
 
 | Service                     | What it does                                                                 | Default                  |
 |-----------------------------|------------------------------------------------------------------------------|--------------------------|
-| `api`                       | Read-only HTTP API on `0.0.0.0:8090` (consumed by Vercel frontend, bearer-token gated, per-IP rate limited) | always on                |
+| `api`                       | Read-only HTTP API on `0.0.0.0:8090` (consumed by Vercel frontend, per-IP rate limited)                     | always on                |
 | `scanner`                   | Phase-1 passive scan, every 6 h                                              | always on                |
 | `scanner-disambiguate`      | Phase-2 Globalping `--all` ping run, **resumable**                           | only with `--profile disambiguate`      |
 | `scanner-disambiguate-ripe` | Same flow but using the RIPE Atlas backend                                   | only with `--profile disambiguate-ripe` |
 
-The frontend is hosted on Vercel; configure `BACKEND_URL=http://72.61.93.60:8090`,
-`BACKEND_API_TOKEN=<the same value as APP_API_TOKEN on the host>`, and
-optionally `BACKEND_REVALIDATE_SECONDS=300` in the Vercel project's environment
-variables. The frontend only talks to the backend from server components
-(`src/lib/api.ts` is `server-only`), so the URL and token never reach the
+The frontend is hosted on Vercel; configure `BACKEND_URL=http://72.61.93.60:8090`
+(and optionally `BACKEND_REVALIDATE_SECONDS=300`) in the Vercel project's
+environment variables. The frontend only talks to the backend from server
+components (`src/lib/api.ts` is `server-only`), so the URL never reaches the
 browser and CORS is not involved.
 
 State lives in two host directories bind-mounted into the containers:
@@ -33,23 +32,19 @@ sudo chown -R 10001:10001 backend/data backend/cache
 
 ## One-time setup
 
-### 1. API bearer token (required when exposing port 8090 publicly)
+### 1. Globalping API key (only for the `disambiguate` profile)
 
-Generate a high-entropy token (e.g. `openssl rand -hex 32`) and add it to
-`backend/.env` (gitignored). The `api` and `scanner-disambiguate*`
-containers all load this file via `env_file`:
+Active-ping disambiguation uses Globalping's free tier (500 measurements/hr).
+The key lives in `backend/.env` (gitignored), loaded by the
+`scanner-disambiguate*` containers via `env_file`:
 
 ```bash
-{
-  echo "APP_API_TOKEN=$(openssl rand -hex 32)"
-  echo "APP_GLOBALPING_API_KEY=<your-key>"
-} > backend/.env
+echo "APP_GLOBALPING_API_KEY=<your-key>" > backend/.env
 chmod 600 backend/.env
 ```
 
-Set the **same** value as `BACKEND_API_TOKEN` on Vercel — without it the
-frontend gets 401s on every backend call. Without `APP_API_TOKEN` set, the
-API runs unauthenticated and anyone scanning the public IP can hit it.
+Skip this section entirely if you only run the always-on `api` + `scanner`
+services — neither needs an external API key.
 
 ### 2. GeoLite2 mmdb files
 
@@ -88,13 +83,9 @@ docker compose build
 # Start the always-on services (api + scheduled scanner)
 docker compose up -d
 
-# Verify — /v1/health is unauthenticated so monitoring can poll it.
+# Verify (locally on the host, and from anywhere on the internet)
 curl http://127.0.0.1:8090/v1/health
-curl http://72.61.93.60:8090/v1/health
-
-# All other endpoints require the bearer token.
-curl -H "Authorization: Bearer $APP_API_TOKEN" \
-     'http://72.61.93.60:8090/v1/validators?limit=5'
+curl 'http://72.61.93.60:8090/v1/validators?limit=5' | jq .
 ```
 
 The Vercel-deployed frontend will hit `http://72.61.93.60:8090` directly —

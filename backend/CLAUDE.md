@@ -3,9 +3,9 @@
 Rust backend for `validator-map`. Two long-running concerns produced from one cargo workspace:
 
 - **`validator-map-scanner`** (binary) — periodic job that resolves every Solana mainnet validator's network location and persists the result to SQLite. Also runs as a one-shot CLI via `--once`, exposes a `refresh-cache` subcommand to pull cloud IP-range snapshots, and a `disambiguate` subcommand for active ping measurement.
-- **`validator-map-api`** (binary) — read-only HTTP API consumed by the Next.js server in `../frontend/`. Reachable on the public internet at `http://72.61.93.60:8090` so the Vercel-hosted frontend can call it; gated by a bearer token (`APP_API_TOKEN`) and a per-IP rate limiter.
+- **`validator-map-api`** (binary) — read-only HTTP API consumed by the Next.js server in `../frontend/`. Reachable on the public internet at `http://72.61.93.60:8090` so the Vercel-hosted frontend can call it; the only access control is a per-IP rate limiter, since every endpoint serves data that is already publicly derivable from the cluster.
 
-The frontend never talks to this API directly from the browser — all calls are proxied through Next.js server components / route handlers, which inject the bearer token from the Vercel-side `BACKEND_API_TOKEN` env var. The API binary itself binds `127.0.0.1:8080` locally; the Docker image rewrites the bind to `0.0.0.0:8080` so docker-compose can map host port 8090 to it.
+The frontend never talks to this API directly from the browser — all calls are proxied through Next.js server components / route handlers, which is what keeps the wire shape (lamports as strings, etc.) hidden from clients. The API binary itself binds `127.0.0.1:8080` locally; the Docker image rewrites the bind to `0.0.0.0:8080` so docker-compose can map host port 8090 to it.
 
 For Rust coding conventions (workspace structure, Cargo.toml rules, error handling, naming, testing, logging), see `docs/coding-style.md`. This file documents only what is project-specific. All `cargo` commands run from this `backend/` directory.
 
@@ -148,11 +148,12 @@ After each scan, `delete_stale_since(scan_started_at)` evicts validators that we
 
 JSON. Local runs bind to `127.0.0.1:8080`; the Docker image rewrites the bind to `0.0.0.0:8080` at build time so docker-compose's host port mapping (`0.0.0.0:8090:8080`) can reach it from the public internet.
 
-Auth + rate-limiting (in `crates/validator-map-api/src/{auth,rate_limit}.rs`):
+Per-IP rate limiting (in `crates/validator-map-api/src/rate_limit.rs`):
 
-- Bearer token gate. When `ApiConfig::api_token` is set (override via `APP_API_TOKEN` env var), every request except `/v1/health` must carry `Authorization: Bearer <token>` or it gets a 401. Compared in constant time to defeat timing oracles. Health stays open so liveness probes don't need the credential.
-- Per-IP token-bucket rate limit. `rate_limit_per_second` × `rate_limit_burst`, with idle-bucket eviction at 5 min so memory stays bounded. Returns 429 when exhausted. `0.0` disables the limiter (local-dev default).
-- Both layers are no-ops when their config knob is the default zero, so unit tests run without a token and without rate accounting.
+- Token-bucket limiter keyed on the connecting IP. Refill rate = `ApiConfig::rate_limit_per_second`, capacity = `rate_limit_burst`. Override at runtime via `APP_RATE_LIMIT_PER_SECOND` / `APP_RATE_LIMIT_BURST`.
+- `/v1/health` is exempt so liveness probes can't be limited out.
+- Idle buckets evicted at 5 min so memory stays bounded by the active-client set.
+- `0.0` disables the limiter entirely (local-dev default). Returns 429 when a bucket is exhausted.
 
 ## Scanner CLI
 
@@ -261,7 +262,7 @@ Tests live in:
 
 - `validator-map-pipeline` — resolver scoring (incl. active-ping override / weighted centroid / split-deployment), hostname pattern detection, JSON-RPC parse helpers, adaptive-narrowing helpers.
 - `validator-map-storage` — provider canonicalization unit tests + `tests/storage_integration.rs` round-trips (`upsert` / `list` / `count` / `delete_stale_since` / `scan_runs`, plus a regression test asserting `stake_lamports` serialises as a JSON string and that active-ping signals are preserved across passive scans).
-- `validator-map-api` — handler integration tests against an in-memory SQLite (health, list filtering, single-validator lookup, provider stake sum, scan-latest 404, bearer-token accept/reject paths) plus unit tests for the constant-time comparator and the rate-limit token bucket.
+- `validator-map-api` — handler integration tests against an in-memory SQLite (health, list filtering, single-validator lookup, provider stake sum, scan-latest 404) plus unit tests for the rate-limit token bucket.
 - `validator-map-scanner` — counter wiring + active-ping preservation under the scanner's resolve-with-preserved code path.
 
 ## Design choices
@@ -273,4 +274,4 @@ Tests live in:
 - **Country centroids in resolver, not frontend** — the frontend map renders raw `(lat, lon)`; the resolver is responsible for providing them.
 - **No `ScoringConfig`** — config knobs that aren't read are worse than no knobs. Hard-coded literals.
 - **No history tables** — latest resolution overwrites. Re-add `validator_history` only if charting drift becomes a requirement.
-- **Public-but-gated API** — bound to `0.0.0.0:8080` inside the Docker container, exposed via host port 8090 so the Vercel frontend can reach it. Bearer-token auth + per-IP rate limit are the only access controls; CORS is intentionally absent because the frontend talks to the API server-side only and the URL never reaches a browser.
+- **Public read-only API** — bound to `0.0.0.0:8080` inside the Docker container, exposed via host port 8090 so the Vercel frontend can reach it. Per-IP rate limit is the only access control; the data exposed (validator pubkeys, gossip/TPU IPs, derived locations) is already publicly derivable from the cluster, so authentication would gate inference rather than confidentiality. CORS is intentionally absent because the frontend talks to the API server-side only.

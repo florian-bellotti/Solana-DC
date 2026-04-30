@@ -16,7 +16,6 @@ use validator_map_common::{ConfidenceTier, ScanRun};
 use validator_map_pipeline::{ApiConfig, Configuration};
 use validator_map_storage::{Database, ProviderStake, ScanRunRepo, StoredValidator, ValidatorListQuery, ValidatorRepo};
 
-mod auth;
 mod rate_limit;
 
 use rate_limit::RateLimiter;
@@ -42,15 +41,6 @@ async fn main() -> anyhow::Result<()> {
     let cli = Cli::parse();
     let mut config = Configuration::load(&cli.profile)?;
 
-    // The bearer token must never be checked into git, so an env var override
-    // is the only sanctioned way to wire it in production. Profile values are
-    // accepted for local experimentation but the env wins when both are set.
-    if let Ok(token) = std::env::var("APP_API_TOKEN") {
-        let trimmed = token.trim();
-        if !trimmed.is_empty() {
-            config.api.api_token = Some(trimmed.to_owned());
-        }
-    }
     // Rate-limit knobs accept env-var overrides so the docker-compose deployment
     // can tune them without rebuilding the image / editing the profile JSON.
     if let Ok(v) = std::env::var("APP_RATE_LIMIT_PER_SECOND").map(|s| s.parse::<f64>()) {
@@ -77,7 +67,6 @@ async fn main() -> anyhow::Result<()> {
     let listener = tokio::net::TcpListener::bind(&bind).await?;
     tracing::info!(
         %bind,
-        auth = config.api.api_token.is_some(),
         rate_limit_rps = config.api.rate_limit_per_second,
         "api listening",
     );
@@ -97,16 +86,9 @@ fn build_app(db: Database, api: &ApiConfig) -> Router {
         .route("/v1/locations/providers", get(list_providers))
         .with_state(Arc::new(state));
 
-    // Bearer-token gate. The middleware lets `/v1/health` through so a
-    // liveness probe doesn't need a credential.
-    if let Some(token) = api.api_token.as_deref().filter(|s| !s.is_empty()) {
-        let token = Arc::new(token.to_owned());
-        app = app.layer(middleware::from_fn_with_state(token, auth::bearer_auth_middleware));
-    }
-
     // Per-IP rate limiter. `0.0` means disabled; production sets a positive
-    // rate via the profile or env. Layered after auth so 401s aren't counted
-    // against legitimate clients' buckets.
+    // rate via the profile or env so a single misbehaving client can't
+    // exhaust CPU on the public endpoint.
     if api.rate_limit_per_second > 0.0 {
         let burst = api.rate_limit_burst.max(1.0);
         let limiter = Arc::new(RateLimiter::new(api.rate_limit_per_second, burst));
@@ -250,23 +232,18 @@ mod tests {
     fn test_api_config() -> ApiConfig {
         ApiConfig {
             bind: "127.0.0.1:0".into(),
-            api_token: None,
             rate_limit_per_second: 0.0,
             rate_limit_burst: 0.0,
         }
     }
 
     async fn temp_app() -> (Router, Database, tempfile::TempDir) {
-        temp_app_with(test_api_config()).await
-    }
-
-    async fn temp_app_with(api: ApiConfig) -> (Router, Database, tempfile::TempDir) {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("api-test.sqlite");
         let url = format!("sqlite:{}?mode=rwc", path.display());
         let db = Database::connect(&url).await.unwrap();
         db.migrate().await.unwrap();
-        let app = build_app(db.clone(), &api);
+        let app = build_app(db.clone(), &test_api_config());
         (app, db, dir)
     }
 
@@ -437,61 +414,5 @@ mod tests {
         let (app, _db, _dir) = temp_app().await;
         let resp = app.oneshot(Request::builder().uri("/v1/scans/latest").body(Body::empty()).unwrap()).await.unwrap();
         assert_eq!(resp.status(), StatusCode::NOT_FOUND);
-    }
-
-    #[tokio::test]
-    async fn should_reject_when_token_required_and_missing() {
-        let (app, _db, _dir) = temp_app_with(ApiConfig {
-            api_token: Some("s3cret".into()),
-            ..test_api_config()
-        })
-        .await;
-
-        let resp = app.oneshot(Request::builder().uri("/v1/validators").body(Body::empty()).unwrap()).await.unwrap();
-        assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
-    }
-
-    #[tokio::test]
-    async fn should_reject_when_token_wrong() {
-        let (app, _db, _dir) = temp_app_with(ApiConfig {
-            api_token: Some("s3cret".into()),
-            ..test_api_config()
-        })
-        .await;
-
-        let resp = app
-            .oneshot(Request::builder().uri("/v1/validators").header("authorization", "Bearer wrong").body(Body::empty()).unwrap())
-            .await
-            .unwrap();
-        assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
-    }
-
-    #[tokio::test]
-    async fn should_admit_when_token_correct() {
-        let (app, _db, _dir) = temp_app_with(ApiConfig {
-            api_token: Some("s3cret".into()),
-            ..test_api_config()
-        })
-        .await;
-
-        let resp = app
-            .oneshot(Request::builder().uri("/v1/validators").header("authorization", "Bearer s3cret").body(Body::empty()).unwrap())
-            .await
-            .unwrap();
-        assert_eq!(resp.status(), StatusCode::OK);
-    }
-
-    #[tokio::test]
-    async fn should_admit_health_when_token_required() {
-        // Liveness probes don't carry the token; the middleware skips
-        // `/v1/health` so monitoring stays unauthenticated.
-        let (app, _db, _dir) = temp_app_with(ApiConfig {
-            api_token: Some("s3cret".into()),
-            ..test_api_config()
-        })
-        .await;
-
-        let resp = app.oneshot(Request::builder().uri("/v1/health").body(Body::empty()).unwrap()).await.unwrap();
-        assert_eq!(resp.status(), StatusCode::OK);
     }
 }

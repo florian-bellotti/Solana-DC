@@ -28,15 +28,9 @@ pub struct ScannerConfig {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ApiConfig {
     pub bind: String,
-    /// Bearer token required on every request except `/v1/health`. When
-    /// `None` or empty, the API runs unauthenticated (local-dev default).
-    /// Always override from the env via `APP_API_TOKEN` so the secret stays
-    /// out of the profile JSON.
-    #[serde(default)]
-    pub api_token: Option<String>,
     /// Per-client-IP token-bucket refill rate (requests per second). `0.0`
     /// disables the limiter entirely; useful for local dev. The public
-    /// docker-compose deployment sets this in the profile.
+    /// docker-compose deployment sets this via env var.
     #[serde(default)]
     pub rate_limit_per_second: f64,
     /// Burst size for the per-IP token bucket. Ignored when
