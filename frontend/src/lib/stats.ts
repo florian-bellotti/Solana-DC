@@ -1,5 +1,5 @@
-import type { ConfidenceTier, Location, StoredValidator } from "./types";
-import { CONTINENT_LABEL, continentOf, KEY_MARKETS, type Continent } from "./geo";
+import type { ConfidenceTier, Location, ProviderStake, StoredValidator } from "./types";
+import { CONTINENT_LABEL, continentOf, countryName, KEY_MARKETS, type Continent } from "./geo";
 
 const LAMPORTS_PER_SOL = 1_000_000_000;
 // Solana mainnet epoch length in slots. ~432,000 slots per epoch (~2 days at
@@ -313,8 +313,8 @@ export interface UnderRepresentedMarket {
 }
 
 // Heuristic mapping from the bare semver `getClusterNodes` returns to a
-// validator client family. Solana RPC never names the client; we infer it
-// from the prefix:
+// validator client. Solana RPC never names the client; we infer it from
+// the prefix:
 //   3.x / 4.x         → Agave (Anza)
 //   0.8xx.xxxxx       → Frankendancer (Firedancer/Agave consensus hybrid)
 //   0.9xx.0-{rc,beta} → Firedancer (full Jump rewrite)
@@ -337,9 +337,9 @@ export interface ClientRollup {
 }
 
 export interface ClientVersionRollup {
-  client: string; // family — same labels as `ClientRollup.client`
+  client: string; // same labels as `ClientRollup.client`
   /// Raw version string from `getClusterNodes`, or `null` when the validator
-  /// reported no version (rolled up under the `Unknown` family).
+  /// reported no version (rolled up under the `Unknown` client).
   version: string | null;
   validators: number;
   totalSol: number;
@@ -356,8 +356,8 @@ export interface DecentralizationStats {
   /// Validator count and stake share of countries that have only one validator.
   /// Useful for a "X countries hold their entire footprint on a single node" callout.
   singleNodeCountries: number;
-  /// Stake + validator counts grouped by validator client family, sorted by
-  /// stake share desc. Always includes an `Unknown` bucket when at least one
+  /// Stake + validator counts grouped by validator client, sorted by stake
+  /// share desc. Always includes an `Unknown` bucket when at least one
   /// validator reports a version we can't classify.
   clients: ClientRollup[];
   /// Same data sliced by `(client, raw version string)` instead of just

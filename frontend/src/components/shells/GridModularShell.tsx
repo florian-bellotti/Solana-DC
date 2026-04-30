@@ -1381,10 +1381,10 @@ function UnderRepresentedRow({
  * Stake share per validator client. The toggle flips between two slicings
  * of the same data:
  *
- *  - **Family** — Agave / Frankendancer / Firedancer / Unknown. Solana
- *    finalises with ⅔ stake, so a family above 66 % is a chain-halt risk
- *    if a critical bug ships in that client.
- *  - **Version** — each `(family, semver)` pair is its own bucket. Surfaces
+ *  - **Client** — Agave / Frankendancer / Firedancer / Unknown. Solana
+ *    finalises with ⅔ stake, so a client above 66 % is a chain-halt risk
+ *    if a critical bug ships in that codebase.
+ *  - **Version** — each `(client, semver)` pair is its own bucket. Surfaces
  *    upgrade-cycle risk: a single release with > 33 % share means a bad
  *    upgrade can cripple finality before the network drains the version.
  *
@@ -1393,7 +1393,7 @@ function UnderRepresentedRow({
  * caps at 15 rows + a "rest" rollup so a long-tail of one-off versions
  * doesn't dominate the section.
  */
-type ClientGrouping = "family" | "version";
+type ClientGrouping = "client" | "version";
 
 const VERSION_ROW_LIMIT = 15;
 
@@ -1408,7 +1408,7 @@ function ClientDiversity({
   clientVersions: ClientVersionRollup[];
   identifiedShare: number;
 }) {
-  const [grouping, setGrouping] = useState<ClientGrouping>("family");
+  const [grouping, setGrouping] = useState<ClientGrouping>("client");
 
   // Truncate the version list and roll the tail into a single "Other …"
   // line so the section stays scannable even when ~50 distinct versions
@@ -1420,7 +1420,7 @@ function ClientDiversity({
   const tailShare = tailVersions.reduce((acc, v) => acc + v.stakeShare, 0);
 
   const top: { primary: string; secondary?: string; validators: number; totalSol: number; stakeShare: number } | null =
-    grouping === "family"
+    grouping === "client"
       ? clients[0]
         ? {
             primary: clients[0].client,
@@ -1439,17 +1439,17 @@ function ClientDiversity({
           }
         : null;
 
-  // Family mode warns at the supermajority threshold (⅔, chain-halt).
+  // Client mode warns at the supermajority threshold (⅔, chain-halt).
   // Version mode warns at the safety threshold (⅓, the share that can
   // stall finality if it goes bad). Different risks, different bars.
   const overConcentrated = top
-    ? grouping === "family"
+    ? grouping === "client"
       ? top.stakeShare > 0.66
       : top.stakeShare > 0.33
     : false;
 
   const sub =
-    grouping === "family"
+    grouping === "client"
       ? `Stake by validator client · ${formatPct(identifiedShare)} of stake runs an identified client`
       : `Stake by client + version · ${formatNumber(clientVersions.length)} distinct versions in flight`;
 
@@ -1486,7 +1486,7 @@ function ClientDiversity({
               className="text-[10px] font-bold uppercase tracking-[0.18em]"
               style={{ color: overConcentrated ? "rgba(0,0,0,0.65)" : "var(--fg-subtle)" }}
             >
-              {grouping === "family" ? "Dominant client" : "Dominant version"}
+              {grouping === "client" ? "Dominant client" : "Dominant version"}
             </span>
             <span
               className="vm-display text-3xl tabular-nums"
@@ -1518,7 +1518,7 @@ function ClientDiversity({
                 className="mt-2 text-[10px] font-bold uppercase tracking-[0.18em]"
                 style={{ color: "rgba(0,0,0,0.75)" }}
               >
-                {grouping === "family"
+                {grouping === "client"
                   ? "Above ⅔ supermajority — single-client bug = chain halt risk"
                   : "Above ⅓ — bad upgrade in this version can stall finality"}
               </span>
@@ -1527,7 +1527,7 @@ function ClientDiversity({
         </Cell>
         <Cell tone="white" pad={false}>
           <ul className="flex flex-col">
-            {grouping === "family"
+            {grouping === "client"
               ? clients.map((c, idx) => (
                   <ClientRow
                     key={c.client}
@@ -1581,7 +1581,7 @@ function ClientGroupingToggle({
   onChange: (next: ClientGrouping) => void;
 }) {
   const options: { value: ClientGrouping; label: string }[] = [
-    { value: "family", label: "Family" },
+    { value: "client", label: "Client" },
     { value: "version", label: "Version" },
   ];
   return (
