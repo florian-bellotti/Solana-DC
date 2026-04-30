@@ -346,6 +346,43 @@ export interface ClientVersionRollup {
   stakeShare: number;
 }
 
+/// Concentration breakdown for a single grouping (validators, datacenters,
+/// hosting providers, countries, continents). The two thresholds correspond
+/// to the BFT safety boundaries: 33% to halt liveness (one third of stake
+/// offline), 66% to fork (two thirds collude). Lower numbers = worse.
+export interface NakamotoLevel {
+  /// Distinct entities at this level (e.g. number of countries with stake).
+  total: number;
+  /// Smallest count whose cumulative *within-level* share strictly exceeds
+  /// 1/3. Normalised against the level's own coverage rather than the global
+  /// total, otherwise levels with partial coverage (e.g. datacenters, where
+  /// not every validator's facility is identified) would saturate at `total`
+  /// without saying anything about concentration.
+  halt: number;
+  /// Smallest count whose cumulative within-level share strictly exceeds 2/3.
+  fork: number;
+  /// Display name of the largest entity at this level (or null for
+  /// validators, where the pubkey is rarely a useful label).
+  leadName: string | null;
+  /// Stake share of the largest entity, expressed against the total stake
+  /// (so it lines up with every other percentage on the page).
+  leadShare: number;
+  /// Fraction of total stake represented at this level (0..1). 1 when every
+  /// validator is classified (countries, continents, validators), < 1 when
+  /// the level depends on enrichment that can fail (datacenters, hosting).
+  /// Surfaces the caveat behind the Nakamoto number.
+  coverage: number;
+}
+
+export interface NakamotoBreakdown {
+  validators: NakamotoLevel;
+  datacenters: NakamotoLevel;
+  /// Hosting providers (ASN org), as rolled up by the backend's TPU-IP join.
+  hosting: NakamotoLevel;
+  countries: NakamotoLevel;
+  continents: NakamotoLevel;
+}
+
 export interface DecentralizationStats {
   continents: ContinentRollup[];
   underRepresented: UnderRepresentedMarket[];
@@ -368,11 +405,94 @@ export interface DecentralizationStats {
   /// Share of stake on validators whose client we could identify (i.e. not
   /// `Unknown`). Useful for "X% of stake runs identifiable client Y" framing.
   identifiedClientStakeShare: number;
+  /// Nakamoto-style concentration coefficients across infrastructure layers.
+  /// The headline number for a "how few would need to collude?" framing.
+  nakamoto: NakamotoBreakdown;
+  /// Gini coefficient on per-validator stake (0 = perfect equality, 1 = max
+  /// inequality). Single-number summary of how skewed the stake table is.
+  giniValidators: number;
+  /// Effective number of entities at each level — exp(Shannon entropy).
+  /// "Were stake spread evenly, it would feel like N entities of equal size."
+  /// Lower = more concentrated. Always ≤ the raw count; the gap to the raw
+  /// count is itself a signal of imbalance.
+  effective: {
+    countries: number;
+    datacenters: number;
+    hosting: number;
+    clients: number;
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Concentration helpers — Nakamoto, Gini, effective-count.
+// ---------------------------------------------------------------------------
+
+/// Smallest k such that the sum of the top k shares strictly exceeds the
+/// threshold. Input must be sorted descending. Returns the array length when
+/// no prefix exceeds the threshold (e.g. all shares zero).
+function nakamotoCount(sharesDesc: number[], threshold: number): number {
+  let cum = 0;
+  for (let i = 0; i < sharesDesc.length; i++) {
+    cum += sharesDesc[i];
+    if (cum > threshold) return i + 1;
+  }
+  return sharesDesc.length;
+}
+
+/// exp(Shannon entropy of a probability distribution). Ignores zero shares
+/// (0 log 0 = 0 by convention). Returns 0 for an empty input.
+function effectiveCount(shares: number[]): number {
+  let h = 0;
+  for (const p of shares) {
+    if (p > 0) h -= p * Math.log(p);
+  }
+  return shares.length === 0 ? 0 : Math.exp(h);
+}
+
+/// Standard Gini coefficient on non-negative values. Returns 0 when every
+/// value is zero or all values are equal. Closed-form on a sorted ascending
+/// list: G = (2·Σ i·x_i) / (n·Σ x_i) − (n+1)/n.
+function giniFromValues(values: number[]): number {
+  if (values.length === 0) return 0;
+  const sorted = [...values].sort((a, b) => a - b);
+  const n = sorted.length;
+  let sum = 0;
+  let weighted = 0;
+  for (let i = 0; i < n; i++) {
+    sum += sorted[i];
+    weighted += (i + 1) * sorted[i];
+  }
+  if (sum === 0) return 0;
+  return (2 * weighted) / (n * sum) - (n + 1) / n;
+}
+
+/// Build a NakamotoLevel from an array of (name, share) pairs. Shares are
+/// passed as fractions of the *global* stake total (so the leader's number
+/// is comparable to other percentages on the page); the Nakamoto thresholds
+/// are computed on shares re-normalised against the level's own coverage
+/// — otherwise a level that only covers 30 % of stake (e.g. datacenters)
+/// can never reach the 33 % threshold no matter how concentrated it is,
+/// which would defeat the metric.
+function buildLevel(entries: { name: string | null; share: number }[]): NakamotoLevel {
+  const sorted = [...entries].sort((a, b) => b.share - a.share);
+  const coverage = sorted.reduce((acc, e) => acc + e.share, 0);
+  const norm = coverage > 0 ? coverage : 1;
+  const sharesDesc = sorted.map((e) => e.share / norm);
+  return {
+    total: entries.length,
+    halt: nakamotoCount(sharesDesc, 1 / 3),
+    fork: nakamotoCount(sharesDesc, 2 / 3),
+    leadName: sorted[0]?.name ?? null,
+    leadShare: sorted[0]?.share ?? 0,
+    coverage,
+  };
 }
 
 export function computeDecentralization(
   validators: StoredValidator[],
   totalSol: number,
+  topDatacenters: DatacenterRollup[] = [],
+  providers: ProviderStake[] = [],
 ): DecentralizationStats {
   const byContinent = new Map<Continent, { count: number; sol: number; countries: Set<string> }>();
   const byCountry = new Map<string, { count: number; sol: number }>();
@@ -474,6 +594,48 @@ export function computeDecentralization(
     }))
     .sort((a, b) => b.stakeShare - a.stakeShare);
 
+  // ── Concentration metrics ──────────────────────────────────────────────
+  // All shares normalised against the same denominator (totalSol) so the
+  // Nakamoto numbers across levels stay comparable. Providers exclude
+  // delinquent validators upstream — we accept the tiny dilution rather
+  // than juggling two denominators on the same screen.
+  const validatorEntries = validators.map((v) => ({
+    name: null as string | null,
+    share: totalSol > 0 ? v.stake_lamports / LAMPORTS_PER_SOL / totalSol : 0,
+  }));
+  const datacenterEntries = topDatacenters.map((d) => ({
+    name: d.name,
+    share: d.stakeShare,
+  }));
+  const hostingEntries = providers.map((p) => ({
+    name: p.provider,
+    share: totalSol > 0 ? p.stake_lamports / LAMPORTS_PER_SOL / totalSol : 0,
+  }));
+  const countryEntries = Array.from(byCountry.entries()).map(([code, agg]) => ({
+    name: countryName(code),
+    share: totalSol > 0 ? agg.sol / totalSol : 0,
+  }));
+  const continentEntries = continents.map((c) => ({
+    name: c.label,
+    share: c.stakeShare,
+  }));
+
+  const nakamoto: NakamotoBreakdown = {
+    validators: buildLevel(validatorEntries),
+    datacenters: buildLevel(datacenterEntries),
+    hosting: buildLevel(hostingEntries),
+    countries: buildLevel(countryEntries),
+    continents: buildLevel(continentEntries),
+  };
+
+  const giniValidators = giniFromValues(validators.map((v) => v.stake_lamports));
+  const effective = {
+    countries: effectiveCount(countryEntries.map((e) => e.share)),
+    datacenters: effectiveCount(datacenterEntries.map((e) => e.share)),
+    hosting: effectiveCount(hostingEntries.map((e) => e.share)),
+    clients: effectiveCount(clients.map((c) => c.stakeShare)),
+  };
+
   return {
     continents,
     underRepresented,
@@ -483,6 +645,9 @@ export function computeDecentralization(
     clients,
     clientVersions,
     identifiedClientStakeShare,
+    nakamoto,
+    giniValidators,
+    effective,
   };
 }
 

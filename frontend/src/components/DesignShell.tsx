@@ -40,8 +40,8 @@ export function DesignShell(props: DesignShellProps) {
 
   const stats = useMemo(() => computeStats(props.validators), [props.validators]);
   const decentralization = useMemo(
-    () => computeDecentralization(props.validators, stats.totalSol),
-    [props.validators, stats.totalSol],
+    () => computeDecentralization(props.validators, stats.totalSol, stats.topDatacenters, props.providers),
+    [props.validators, stats.totalSol, stats.topDatacenters, props.providers],
   );
 
   const analysis: ColocationAnalysis | null = useMemo(() => {
