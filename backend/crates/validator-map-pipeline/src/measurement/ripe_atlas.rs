@@ -6,6 +6,7 @@ use serde::Deserialize;
 use tokio::time::sleep;
 use validator_map_common::{Error, Result};
 
+use super::probes::{haversine_km, Anchor};
 use crate::{http, RipeAtlasConfig};
 
 pub struct RipeAtlasClient {
@@ -100,6 +101,65 @@ impl RipeAtlasClient {
         }
     }
 
+    /// Look up active RIPE Atlas probes within `radius_km` of `(lat, lon)`,
+    /// sorted by distance to the centre. Returns at most `n` `Anchor`-shaped
+    /// records — they're not anchors structurally (most will be regular
+    /// probes), but the type is identical to what the adaptive flow already
+    /// consumes (probe_id + city/country/lat/lon).
+    ///
+    /// This is the workhorse for pinpointing city/datacenter-tier validators.
+    /// The anchor pool is ~1 200 entries; the full probe pool is ~12 000, so
+    /// querying by radius routinely finds a probe in the same metro — often
+    /// in the same datacenter — as the validator. The `/probes/` endpoint is
+    /// unauthenticated and free of credit cost.
+    pub async fn find_nearby_probes(&self, lat: f64, lon: f64, radius_km: f64, n: usize) -> Result<Vec<Anchor>> {
+        let url = format!(
+            "{}/probes/?radius={lat},{lon}:{radius}&status=1&page_size={page}",
+            self.base_url,
+            lat = lat,
+            lon = lon,
+            radius = radius_km as u64,
+            // Fetch a generous superset so we can sort by distance and pick
+            // the absolute closest n. RIPE caps page_size at 500.
+            page = (n * 20).clamp(20, 500),
+        );
+        let response = self.client.get(&url).send().await.map_err(|e| Error::Measurement(format!("nearby probes: {e}")))?;
+        let status = response.status();
+        if !status.is_success() {
+            let text = response.text().await.unwrap_or_default();
+            return Err(Error::Measurement(format!("nearby probes {status}: {text}")));
+        }
+        let page: ProbesPage = response.json().await.map_err(|e| Error::Measurement(format!("nearby probes decode: {e}")))?;
+
+        let mut found: Vec<(f64, Anchor)> = page
+            .results
+            .into_iter()
+            .filter_map(|p| {
+                let geom = p.geometry?;
+                let [plon, plat] = geom.coordinates;
+                let d = haversine_km(lat, lon, plat, plon);
+                // Non-anchor probes don't expose a `city` field — only a
+                // freeform `description`. Use it as the city label so the
+                // adaptive narrow-pass exclusion logic still treats two
+                // probes from the same description as "same metro". Falls
+                // back to "probe-{id}" when description is missing.
+                let label = p.description.filter(|s| !s.is_empty()).unwrap_or_else(|| format!("probe-{}", p.id));
+                Some((
+                    d,
+                    Anchor {
+                        probe_id: p.id,
+                        city: label,
+                        country: p.country_code.unwrap_or_default(),
+                        latitude: plat,
+                        longitude: plon,
+                    },
+                ))
+            })
+            .collect();
+        found.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
+        Ok(found.into_iter().take(n).map(|(_, a)| a).collect())
+    }
+
     /// Stop a still-running measurement to release reserved budget. We
     /// schedule one-offs so this is rarely needed.
     pub async fn stop(&self, msm_id: u64) -> Result<()> {
@@ -144,4 +204,26 @@ struct RawPingResult {
 struct RawRtt {
     #[serde(default)]
     rtt: Option<f64>,
+}
+
+#[derive(Debug, Deserialize)]
+struct ProbesPage {
+    results: Vec<RawProbe>,
+}
+
+#[derive(Debug, Deserialize)]
+struct RawProbe {
+    id: u64,
+    #[serde(default)]
+    country_code: Option<String>,
+    /// Owner-supplied label — RIPE Atlas doesn't expose a structured `city`
+    /// for regular probes, only `description`. We use it as the city label.
+    #[serde(default)]
+    description: Option<String>,
+    geometry: Option<Geometry>,
+}
+
+#[derive(Debug, Deserialize)]
+struct Geometry {
+    coordinates: [f64; 2], // GeoJSON: [lon, lat]
 }

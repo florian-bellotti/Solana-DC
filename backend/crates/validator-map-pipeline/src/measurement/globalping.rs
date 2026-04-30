@@ -13,6 +13,7 @@ use serde::Deserialize;
 use tokio::time::sleep;
 use validator_map_common::{Error, Result};
 
+use super::probes::{haversine_km, NearbyProbe};
 use crate::{http, GlobalpingConfig};
 
 pub struct GlobalpingClient {
@@ -72,6 +73,85 @@ impl GlobalpingClient {
         }
         let parsed: CreateResponse = serde_json::from_str(&text).map_err(|e| Error::Measurement(format!("globalping decode: {e}: {text}")))?;
         Ok(parsed.id)
+    }
+
+    /// Like `create_ping` but routes each request to a specific probe by
+    /// `(city, country, asn)` triplet — the ASN narrows the location
+    /// filter from "any probe in this city" to "the probe on this network
+    /// in this city", so the closest-by-haversine probe we picked is the
+    /// one that actually pings. Globalping doesn't accept stable probe
+    /// ids, so the (city, country, asn) tuple is the closest we can get.
+    pub async fn create_ping_targeted(&self, target: IpAddr, probes: &[NearbyProbe]) -> Result<String> {
+        let body = serde_json::json!({
+            "type": "ping",
+            "target": target.to_string(),
+            "limit": probes.len(),
+            "locations": probes.iter().map(|p| {
+                serde_json::json!({
+                    "city": simplify_city(&p.city),
+                    "country": p.country,
+                    "asn": p.asn,
+                })
+            }).collect::<Vec<_>>(),
+            "measurementOptions": { "packets": self.packets },
+        });
+
+        let url = format!("{}/measurements", self.base_url);
+        let response = self
+            .client
+            .post(&url)
+            .json(&body)
+            .send()
+            .await
+            .map_err(|e| Error::Measurement(format!("globalping create-targeted: {e}")))?;
+        let status = response.status();
+        let text = response.text().await.unwrap_or_default();
+        if !status.is_success() {
+            return Err(Error::Measurement(format!("globalping create-targeted {status}: {text}")));
+        }
+        let parsed: CreateResponse = serde_json::from_str(&text).map_err(|e| Error::Measurement(format!("globalping decode: {e}: {text}")))?;
+        Ok(parsed.id)
+    }
+
+    /// Look up the closest live Globalping probes around `(lat, lon)`.
+    /// Hits the public `/probes` endpoint (no auth required), filters by
+    /// haversine distance, and returns up to `n` closest. Empty when no
+    /// probes are within `radius_km`.
+    pub async fn find_nearby_probes(&self, lat: f64, lon: f64, radius_km: f64, n: usize) -> Result<Vec<NearbyProbe>> {
+        let url = format!("{}/probes", self.base_url);
+        let response = self.client.get(&url).send().await.map_err(|e| Error::Measurement(format!("globalping probes: {e}")))?;
+        let status = response.status();
+        if !status.is_success() {
+            let text = response.text().await.unwrap_or_default();
+            return Err(Error::Measurement(format!("globalping probes {status}: {text}")));
+        }
+        let raw: Vec<RawProbeListEntry> = response.json().await.map_err(|e| Error::Measurement(format!("globalping probes decode: {e}")))?;
+
+        let mut found: Vec<(f64, NearbyProbe)> = raw
+            .into_iter()
+            .filter_map(|p| {
+                let loc = p.location;
+                let plat = loc.latitude?;
+                let plon = loc.longitude?;
+                let d = haversine_km(lat, lon, plat, plon);
+                if d > radius_km {
+                    return None;
+                }
+                Some((
+                    d,
+                    NearbyProbe {
+                        city: loc.city.unwrap_or_default(),
+                        country: loc.country.unwrap_or_default(),
+                        asn: loc.asn.unwrap_or(0),
+                        latitude: plat,
+                        longitude: plon,
+                    },
+                ))
+            })
+            .filter(|(_, p)| p.asn != 0 && !p.city.is_empty() && !p.country.is_empty())
+            .collect();
+        found.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
+        Ok(found.into_iter().take(n).map(|(_, p)| p).collect())
     }
 
     /// Polls until the measurement reaches `finished` status. Globalping's
@@ -177,4 +257,23 @@ struct RawResult {
 struct RawStats {
     #[serde(default)]
     min: Option<f64>,
+}
+
+#[derive(Debug, Deserialize)]
+struct RawProbeListEntry {
+    location: RawProbeLocation,
+}
+
+#[derive(Debug, Deserialize)]
+struct RawProbeLocation {
+    #[serde(default)]
+    city: Option<String>,
+    #[serde(default)]
+    country: Option<String>,
+    #[serde(default)]
+    asn: Option<u32>,
+    #[serde(default)]
+    latitude: Option<f64>,
+    #[serde(default)]
+    longitude: Option<f64>,
 }

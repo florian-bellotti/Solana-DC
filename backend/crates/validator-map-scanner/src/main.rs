@@ -12,7 +12,10 @@ use tokio::time::sleep;
 use tracing_subscriber::EnvFilter;
 use validator_map_common::{ConfidenceTier, Resolution, Result, ScanStatus, Validator};
 use validator_map_pipeline::enrichment::{refresh_cache, EnrichmentByRole};
-use validator_map_pipeline::measurement::{adaptive_locate, globalping_adaptive_locate, AnchorRegistry, GlobalpingClient, RipeAtlasClient};
+use validator_map_pipeline::measurement::{
+    adaptive_locate, globalping_adaptive_locate, AnchorRegistry, GlobalpingClient, PriorLocation, RipeAtlasClient, PRIOR_RADIUS_CITY_KM,
+    PRIOR_RADIUS_COUNTRY_KM,
+};
 use validator_map_pipeline::resolver::Resolver;
 use validator_map_pipeline::{Configuration, Pipeline};
 use validator_map_storage::{Database, ScanRunRepo, StoredValidator, ValidatorListQuery, ValidatorRepo};
@@ -756,11 +759,23 @@ fn pick_ip(v: &StoredValidator) -> Option<IpAddr> {
 
 /// Already-known coordinates from passive enrichment (GeoIP, ASN registrar
 /// country centroid, …). Used to seed pass 0 of adaptive narrowing on the
-/// continent the validator is already believed to live on, instead of
-/// burning the first pass on a globally-spread set that may miss it
-/// entirely.
-fn prior_location(v: &StoredValidator) -> Option<(f64, f64)> {
-    Some((v.location.latitude?, v.location.longitude?))
+/// region the validator is already believed to live on, instead of burning
+/// the first pass on a globally-spread set that may miss it entirely.
+///
+/// The pass-0 search radius depends on how trustworthy the prior is: a
+/// city/datacenter tier prior comes from MaxMind GeoIP at sub-block
+/// resolution, so we tighten to ~100 km and let the nearby-probe lookup
+/// (`/probes/?radius=`) pinpoint a probe in the same metro. A country-tier
+/// prior is just a centroid — widen to 3000 km so the picked probes still
+/// have a chance of being on the right continent.
+fn prior_location(v: &StoredValidator) -> Option<PriorLocation> {
+    let lat = v.location.latitude?;
+    let lon = v.location.longitude?;
+    let radius_km = match v.confidence.tier {
+        ConfidenceTier::Datacenter | ConfidenceTier::City => PRIOR_RADIUS_CITY_KM,
+        ConfidenceTier::Country | ConfidenceTier::Unknown => PRIOR_RADIUS_COUNTRY_KM,
+    };
+    Some(PriorLocation { lat, lon, radius_km })
 }
 
 /// Active-ping signals are tied to a specific IP — by convention the TPU IP

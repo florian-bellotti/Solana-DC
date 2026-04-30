@@ -7,9 +7,9 @@ use std::net::IpAddr;
 
 use validator_map_common::{Result, Signal};
 
-use super::adaptive::{select_pass0_probes, AdaptiveResult, Pass, MAX_NARROW_RADIUS_KM};
+use super::adaptive::{select_pass0_probes, AdaptiveResult, Pass, PriorLocation, MAX_NARROW_RADIUS_KM, PRIOR_RADIUS_CITY_KM};
 use super::globalping::{GlobalpingClient, PingResult};
-use super::probes::{Anchor, AnchorRegistry};
+use super::probes::{Anchor, AnchorRegistry, NearbyProbe};
 use crate::GlobalpingConfig;
 
 /// Speed-of-light upper bound for one-way RTT-derived distance, in km/ms.
@@ -22,7 +22,7 @@ pub async fn globalping_adaptive_locate(
     target: IpAddr,
     config: &GlobalpingConfig,
     probe_budget: u64,
-    prior_location: Option<(f64, f64)>,
+    prior: Option<PriorLocation>,
 ) -> Result<AdaptiveResult> {
     let mut passes: Vec<Pass> = Vec::new();
     let mut probes_used: u64 = 0;
@@ -31,8 +31,40 @@ pub async fn globalping_adaptive_locate(
     let mut used_cities: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
 
     for pass_idx in 0..config.max_passes {
+        // Targeted nearby-probe path is only used at pass 0 with a city/DC
+        // prior — for the targeted path we keep the ASN so the request
+        // routes to the specific probe we found by haversine, not "any
+        // probe in this city".
+        let mut targeted_probes: Vec<NearbyProbe> = Vec::new();
         let probes: Vec<Anchor> = if pass_idx == 0 {
-            select_pass0_probes(registry, prior_location, config.probes_per_pass)
+            // For city/datacenter-tier priors, query Globalping's full
+            // ~5 000-probe pool (vs the curated ~18-city anchor list) and
+            // pick the absolute closest probes by haversine. Fall back to
+            // anchor-based selection if the probe-list call fails.
+            match prior {
+                Some(p) if p.radius_km <= PRIOR_RADIUS_CITY_KM * 2.0 => {
+                    match client.find_nearby_probes(p.lat, p.lon, p.radius_km, config.probes_per_pass).await {
+                        Ok(near) if !near.is_empty() => {
+                            tracing::info!(
+                                count = near.len(),
+                                closest_km = format!("{:.2}", super::probes::haversine_km(p.lat, p.lon, near[0].latitude, near[0].longitude)),
+                                "globalping using nearby-probe pass 0"
+                            );
+                            targeted_probes = near.clone();
+                            near.into_iter().map(NearbyProbe::into_anchor).collect()
+                        },
+                        Ok(_) => {
+                            tracing::debug!("globalping nearby-probe lookup empty; falling back to curated anchors");
+                            select_pass0_probes(registry, prior, config.probes_per_pass)
+                        },
+                        Err(e) => {
+                            tracing::warn!(error = %e, "globalping nearby-probe lookup failed; falling back to curated anchors");
+                            select_pass0_probes(registry, prior, config.probes_per_pass)
+                        },
+                    }
+                },
+                _ => select_pass0_probes(registry, prior, config.probes_per_pass),
+            }
         } else {
             let Some((lat, lon)) = center else { break };
             let Some(rtt) = best_rtt_so_far else { break };
@@ -51,8 +83,12 @@ pub async fn globalping_adaptive_locate(
             break;
         }
 
-        let locations: Vec<(String, String)> = probes.iter().map(|p| (p.city.clone(), p.country.clone())).collect();
-        let msm_id = client.create_ping(target, &locations).await?;
+        let msm_id = if !targeted_probes.is_empty() {
+            client.create_ping_targeted(target, &targeted_probes).await?
+        } else {
+            let locations: Vec<(String, String)> = probes.iter().map(|p| (p.city.clone(), p.country.clone())).collect();
+            client.create_ping(target, &locations).await?
+        };
         let raw = client.wait_for_results(&msm_id).await?;
         probes_used += pass_cost;
 

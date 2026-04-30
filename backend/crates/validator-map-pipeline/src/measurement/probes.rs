@@ -10,6 +10,11 @@ use super::ripe_atlas::RipeAtlasClient;
 /// city and (lat, lon). We only keep anchors over residential probes because
 /// they're hosted in known facilities, less likely to disappear, and have
 /// curated geo metadata.
+///
+/// The same struct is also used to represent live RIPE Atlas non-anchor
+/// probes returned by `/api/v2/probes/?radius=` (probe_id is the actual
+/// regular probe id). For Globalping nearby-probe routing see
+/// [`NearbyProbe`].
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Anchor {
     /// Probe ID — used when scheduling a measurement.
@@ -18,6 +23,34 @@ pub struct Anchor {
     pub country: String,
     pub latitude: f64,
     pub longitude: f64,
+}
+
+/// Globalping-flavoured nearby probe: carries the ASN so the location
+/// filter `(city, country, asn)` resolves to a specific probe instead of
+/// "any probe in this city". Globalping doesn't expose stable probe ids,
+/// so this triplet is what we have to pin down a single probe.
+#[derive(Debug, Clone)]
+pub struct NearbyProbe {
+    pub city: String,
+    pub country: String,
+    pub asn: u32,
+    pub latitude: f64,
+    pub longitude: f64,
+}
+
+impl NearbyProbe {
+    /// Convert to the curated `Anchor` shape so the rest of the adaptive
+    /// flow (audit trail, pass struct, exclusion-by-city) stays uniform.
+    /// `probe_id` is set to 0 — Globalping has no stable id.
+    pub fn into_anchor(self) -> Anchor {
+        Anchor {
+            probe_id: 0,
+            city: self.city,
+            country: self.country,
+            latitude: self.latitude,
+            longitude: self.longitude,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

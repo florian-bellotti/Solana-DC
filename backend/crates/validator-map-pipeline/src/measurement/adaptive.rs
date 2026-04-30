@@ -6,6 +6,18 @@ use super::probes::{Anchor, AnchorRegistry};
 use super::ripe_atlas::RipeAtlasClient;
 use crate::RipeAtlasConfig;
 
+/// Validator location prior fed into pass 0 of adaptive narrowing. Carries
+/// both the coordinates and a tier-derived search radius: city/datacenter
+/// priors stay tight (~100 km) so all five pass-0 probes land in the same
+/// metro and at least one almost-certainly responds, while country/unknown
+/// priors widen out (~3000 km) so under-anchored regions aren't skipped.
+#[derive(Debug, Clone, Copy)]
+pub struct PriorLocation {
+    pub lat: f64,
+    pub lon: f64,
+    pub radius_km: f64,
+}
+
 /// One round of measurement: which anchors were used, what came back, and
 /// the best (min-RTT) anchor among those that responded. Returned by
 /// `adaptive_locate` so the scanner can audit credit usage and the resolver
@@ -44,12 +56,17 @@ const KM_PER_MS_ONE_WAY: f64 = 100.0;
 /// span) forces meaningful narrowing even when pass 0 found no nearby
 /// probe.
 pub const MAX_NARROW_RADIUS_KM: f64 = 5_000.0;
-/// Initial search radius around a known prior location at pass 0. Wide
-/// enough to catch a country-tier prior that might be off by a thousand
-/// kilometres; tight enough to avoid the global-spread default that loses
-/// validators in under-anchored regions (Africa, parts of South America)
-/// when no anchor lands in their hemisphere.
-pub const PRIOR_INITIAL_RADIUS_KM: f64 = 3_000.0;
+/// Default pass-0 search radius for **country-tier** priors. Wide enough
+/// to catch a country-tier prior that might be off by a thousand kilometres
+/// (the lat/lon comes from a country centroid); tight enough to avoid the
+/// global-spread default that loses validators in under-anchored regions
+/// (Africa, parts of South America) when no anchor lands in their hemisphere.
+pub const PRIOR_RADIUS_COUNTRY_KM: f64 = 3_000.0;
+/// Pass-0 radius for **city / datacenter-tier** priors. The MaxMind / RDAP
+/// city is already pinpoint-accurate; we want every pass-0 probe in the
+/// same metro so the closest in-DC probe almost always responds. 100 km
+/// covers Frankfurt + Offenbach + Mainz + Wiesbaden, etc.
+pub const PRIOR_RADIUS_CITY_KM: f64 = 100.0;
 /// Credits charged per probe for a one-off ping with 3 packets. RIPE bills
 /// 2 credits per packet per probe-result; our `create_one_off_ping` requests
 /// 3 packets, so 6 credits per probe. (Confirmed against the live API:
@@ -76,7 +93,7 @@ pub async fn adaptive_locate(
     target: IpAddr,
     config: &RipeAtlasConfig,
     credit_budget: u64,
-    prior_location: Option<(f64, f64)>,
+    prior: Option<PriorLocation>,
 ) -> Result<AdaptiveResult> {
     let mut passes: Vec<Pass> = Vec::new();
     let mut credits_used: u64 = 0;
@@ -89,7 +106,28 @@ pub async fn adaptive_locate(
 
     for pass_idx in 0..config.max_passes {
         let probes: Vec<Anchor> = if pass_idx == 0 {
-            select_pass0_probes(registry, prior_location, config.probes_per_pass)
+            // For city/datacenter-tier priors (small radius), reach into
+            // the broader probe pool via /api/v2/probes/?radius= — the
+            // ~12k regular probes blow past the ~1.2k anchor list and
+            // typically include a probe within a few km of the validator.
+            // Fall back to anchor selection if the network call fails or
+            // returns nothing (offline, exotic regions).
+            match prior {
+                Some(p) if p.radius_km <= PRIOR_RADIUS_CITY_KM * 2.0 => {
+                    match client.find_nearby_probes(p.lat, p.lon, p.radius_km, config.probes_per_pass).await {
+                        Ok(nearby) if !nearby.is_empty() => nearby,
+                        Ok(_) => {
+                            tracing::debug!("nearby-probe lookup empty; falling back to anchor pool");
+                            select_pass0_probes(registry, prior, config.probes_per_pass)
+                        },
+                        Err(e) => {
+                            tracing::warn!(error = %e, "nearby-probe lookup failed; falling back to anchor pool");
+                            select_pass0_probes(registry, prior, config.probes_per_pass)
+                        },
+                    }
+                },
+                _ => select_pass0_probes(registry, prior, config.probes_per_pass),
+            }
         } else {
             let Some((lat, lon)) = center else { break };
             let Some(rtt) = best_rtt_so_far else { break };
@@ -161,16 +199,12 @@ pub async fn adaptive_locate(
 }
 
 /// Picks the probes for pass 0. With a known prior, sorts by distance to the
-/// prior + farthest-point sampling within `PRIOR_INITIAL_RADIUS_KM`; without
-/// (or when the prior radius is empty of anchors — extreme ocean / pole
+/// prior + farthest-point sampling within `prior.radius_km`; without (or
+/// when the prior radius is empty of anchors — extreme ocean / pole
 /// scenarios), falls back to the globally-diverse default.
-pub(super) fn select_pass0_probes(
-    registry: &AnchorRegistry,
-    prior_location: Option<(f64, f64)>,
-    n: usize,
-) -> Vec<Anchor> {
-    if let Some((lat, lon)) = prior_location {
-        let near = registry.select_for_narrowing(lat, lon, PRIOR_INITIAL_RADIUS_KM, n, &std::collections::BTreeSet::new());
+pub fn select_pass0_probes(registry: &AnchorRegistry, prior: Option<PriorLocation>, n: usize) -> Vec<Anchor> {
+    if let Some(p) = prior {
+        let near = registry.select_for_narrowing(p.lat, p.lon, p.radius_km, n, &std::collections::BTreeSet::new());
         if !near.is_empty() {
             return near.into_iter().cloned().collect();
         }
@@ -277,7 +311,15 @@ mod tests {
                 ],
             };
             // When — pass 0 with prior at Pretoria.
-            let probes = select_pass0_probes(&registry, Some((-25.7570, 28.1443)), 3);
+            let probes = select_pass0_probes(
+                &registry,
+                Some(PriorLocation {
+                    lat: -25.7570,
+                    lon: 28.1443,
+                    radius_km: PRIOR_RADIUS_COUNTRY_KM,
+                }),
+                3,
+            );
             let cities: Vec<&str> = probes.iter().map(|a| a.city.as_str()).collect();
             // Then — Johannesburg (~70 km from Pretoria) must be first.
             // Cape Town (~1 250 km) and Nairobi (~3 000 km) are within the
@@ -303,8 +345,43 @@ mod tests {
                     anchor_at(3, "Tokyo", 35.69, 139.69),
                 ],
             };
-            let probes = select_pass0_probes(&registry, Some((-89.0, 0.0)), 3);
+            let probes = select_pass0_probes(
+                &registry,
+                Some(PriorLocation {
+                    lat: -89.0,
+                    lon: 0.0,
+                    radius_km: PRIOR_RADIUS_COUNTRY_KM,
+                }),
+                3,
+            );
             assert_eq!(probes.len(), 3);
+        }
+
+        #[test]
+        fn should_pick_only_local_probes_when_city_radius() {
+            // Given — a registry with one anchor right at the prior plus
+            // distant ones. With city-tier radius (100 km), only the local
+            // anchor should be picked; the remote ones must not slip in even
+            // though `n=3` is requested. The pass 0 probe count is therefore
+            // bounded by what is actually inside the small disc.
+            let registry = AnchorRegistry {
+                anchors: vec![
+                    anchor_at(1, "Frankfurt", 50.11, 8.68),
+                    anchor_at(2, "Paris", 48.85, 2.35), // ~480 km from FR
+                    anchor_at(3, "London", 51.51, -0.13),
+                ],
+            };
+            let probes = select_pass0_probes(
+                &registry,
+                Some(PriorLocation {
+                    lat: 50.121,
+                    lon: 8.747,
+                    radius_km: PRIOR_RADIUS_CITY_KM,
+                }),
+                3,
+            );
+            assert_eq!(probes.len(), 1);
+            assert_eq!(probes[0].city, "Frankfurt");
         }
 
         #[test]
@@ -312,10 +389,7 @@ mod tests {
             // Given — no prior; algorithm reverts to legacy
             // globally-diverse sampling (seeded from anchors[0]).
             let registry = AnchorRegistry {
-                anchors: vec![
-                    anchor_at(1, "New York", 40.71, -74.01),
-                    anchor_at(2, "Sydney", -33.87, 151.21),
-                ],
+                anchors: vec![anchor_at(1, "New York", 40.71, -74.01), anchor_at(2, "Sydney", -33.87, 151.21)],
             };
             let probes = select_pass0_probes(&registry, None, 2);
             assert_eq!(probes[0].city, "New York");
