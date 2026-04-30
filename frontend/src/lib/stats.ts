@@ -336,6 +336,16 @@ export interface ClientRollup {
   stakeShare: number;
 }
 
+export interface ClientVersionRollup {
+  client: string; // family — same labels as `ClientRollup.client`
+  /// Raw version string from `getClusterNodes`, or `null` when the validator
+  /// reported no version (rolled up under the `Unknown` family).
+  version: string | null;
+  validators: number;
+  totalSol: number;
+  stakeShare: number;
+}
+
 export interface DecentralizationStats {
   continents: ContinentRollup[];
   underRepresented: UnderRepresentedMarket[];
@@ -350,6 +360,11 @@ export interface DecentralizationStats {
   /// stake share desc. Always includes an `Unknown` bucket when at least one
   /// validator reports a version we can't classify.
   clients: ClientRollup[];
+  /// Same data sliced by `(client, raw version string)` instead of just
+  /// `client`. Lets the UI show single-version concentration — a single
+  /// release with > 33 % share is the version of "single-client risk" that
+  /// actually drives upgrade-cycle decisions.
+  clientVersions: ClientVersionRollup[];
   /// Share of stake on validators whose client we could identify (i.e. not
   /// `Unknown`). Useful for "X% of stake runs identifiable client Y" framing.
   identifiedClientStakeShare: number;
@@ -362,6 +377,7 @@ export function computeDecentralization(
   const byContinent = new Map<Continent, { count: number; sol: number; countries: Set<string> }>();
   const byCountry = new Map<string, { count: number; sol: number }>();
   const byClient = new Map<string, { count: number; sol: number }>();
+  const byClientVersion = new Map<string, { client: string; version: string | null; count: number; sol: number }>();
 
   for (const v of validators) {
     const code = v.location.country?.toUpperCase() ?? null;
@@ -385,6 +401,17 @@ export function computeDecentralization(
     clientCur.count++;
     clientCur.sol += sol;
     byClient.set(client, clientCur);
+
+    const versionKey = `${client}|${v.version ?? ""}`;
+    const versionCur = byClientVersion.get(versionKey) ?? {
+      client,
+      version: v.version,
+      count: 0,
+      sol: 0,
+    };
+    versionCur.count++;
+    versionCur.sol += sol;
+    byClientVersion.set(versionKey, versionCur);
   }
 
   const continents: ContinentRollup[] = Array.from(byContinent.entries())
@@ -437,6 +464,16 @@ export function computeDecentralization(
     .filter((c) => c.client !== CLIENT_UNKNOWN)
     .reduce((acc, c) => acc + c.stakeShare, 0);
 
+  const clientVersions: ClientVersionRollup[] = Array.from(byClientVersion.values())
+    .map((agg) => ({
+      client: agg.client,
+      version: agg.version,
+      validators: agg.count,
+      totalSol: agg.sol,
+      stakeShare: totalSol > 0 ? agg.sol / totalSol : 0,
+    }))
+    .sort((a, b) => b.stakeShare - a.stakeShare);
+
   return {
     continents,
     underRepresented,
@@ -444,6 +481,7 @@ export function computeDecentralization(
     countriesWithStake: byCountry.size,
     singleNodeCountries,
     clients,
+    clientVersions,
     identifiedClientStakeShare,
   };
 }
