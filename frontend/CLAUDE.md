@@ -11,7 +11,7 @@ pnpm build
 pnpm lint
 ```
 
-Set `BACKEND_URL` (default `http://127.0.0.1:8080`) and `BACKEND_REVALIDATE_SECONDS` (default `300`) in `.env.local` to point at a different backend. In production the frontend is deployed on Vercel and `BACKEND_URL` is set to `http://72.61.93.60:8090` (the host that runs the docker-compose backend stack). The variable is only read from server components (`src/lib/api.ts` is `server-only`), so the URL never reaches the browser and CORS is not a factor.
+Set `BACKEND_URL` (default `http://127.0.0.1:8080`), `BACKEND_REVALIDATE_SECONDS` (default `300`), and `BACKEND_API_TOKEN` (matches the backend's `APP_API_TOKEN`; required in prod, optional locally) in `.env.local` to point at a different backend. In production the frontend is deployed on Vercel and `BACKEND_URL` is set to `http://72.61.93.60:8090` (the host that runs the docker-compose backend stack). All three variables are only read from server components (`src/lib/api.ts` is `server-only`), so the URL and token never reach the browser and CORS is not a factor.
 
 ## Stack
 
@@ -20,11 +20,11 @@ Set `BACKEND_URL` (default `http://127.0.0.1:8080`) and `BACKEND_REVALIDATE_SECO
 - **Tailwind v4** + custom CSS variables (palette + design tokens) in `src/app/globals.css`.
 - **maplibre-gl** for the world map (light positron OpenFreeMap tiles).
 - **server-only** boundary for the backend client (`src/lib/api.ts`).
-- Built as a Next.js standalone bundle (`output: "standalone"` in `next.config.ts`) so the Docker image stays slim.
+- `next.config.ts` opts into `output: "standalone"` only when `BUILD_STANDALONE=1` (set by the Dockerfile). Vercel builds skip it because Vercel's runtime expects the default output layout.
 
 ## Architecture
 
-- `src/app/page.tsx` — server component, parses `?view=` from `searchParams` to switch between the colocation and decentralization layouts, fetches list / countries / providers / latest scan in parallel, hands to the client shell.
+- `src/app/page.tsx` — server component, parses `?view=` from `searchParams` to switch between the colocation and decentralization layouts, fetches list / providers / latest scan in parallel, hands to the client shell. Country counts in the decentralization view are derived from the validator list itself in `src/lib/stats.ts`, not from a separate endpoint.
 - `src/app/api/validators/[pubkey]/route.ts` — Next route handler proxying the backend's single-validator endpoint with `cache: "no-store"` so the drawer always shows fresh active-ping signals.
 - `src/components/DesignShell.tsx` — top-level client shell, owns the selected-validator drawer + colocation candidate state, renders `GridModularShell` (Bento layout) and `ValidatorDetail` (drawer).
 - `src/components/shells/GridModularShell.tsx` — the Bento page: hero, stats strip, world map, coverage bands (when a candidate pin is dropped), top facilities, hosting concentration, decentralization view (choropleth + client diversity + concentration thresholds), and the full list. The `?view=` toggle is wired here through a small URL-synced `ViewToggle`.

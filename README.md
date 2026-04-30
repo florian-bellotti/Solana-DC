@@ -83,6 +83,19 @@ chmod 600 backend/.env
 
 The same path applies to RIPE Atlas if you prefer that backend (`APP_RIPE_ATLAS_API_KEY`).
 
+### 4b. (Required for public deployment) API bearer token
+
+When the API binds to a publicly reachable interface (the docker-compose setup
+maps host port 8090 → container 8080 on `0.0.0.0`), gate it with a token:
+
+```bash
+echo "APP_API_TOKEN=$(openssl rand -hex 32)" >> backend/.env
+```
+
+Set the same value as `BACKEND_API_TOKEN` on the frontend (Vercel project env
+var, or `frontend/.env.local` for local dev). Local dev that talks to a
+loopback-bound API can leave both unset.
+
 ### 5. Run the stack (local dev)
 
 In two terminals from the repo root:
