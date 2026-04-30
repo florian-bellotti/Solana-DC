@@ -5,6 +5,7 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use futures::future::join_all;
 use validator_map_common::{IpRole, Result, Signal, Validator};
+
 use crate::Configuration;
 
 mod cloud_ranges;

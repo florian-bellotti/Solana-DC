@@ -13,8 +13,8 @@ use tracing_subscriber::EnvFilter;
 use validator_map_common::{ConfidenceTier, Resolution, Result, ScanStatus, Validator};
 use validator_map_pipeline::enrichment::{refresh_cache, EnrichmentByRole};
 use validator_map_pipeline::measurement::{
-    adaptive_locate, globalping_adaptive_locate, AnchorRegistry, GlobalpingClient, PriorLocation, RipeAtlasClient, PING_CREDITS_PER_PROBE, PRIOR_RADIUS_CITY_KM,
-    PRIOR_RADIUS_COUNTRY_KM,
+    adaptive_locate, globalping_adaptive_locate, AnchorRegistry, GlobalpingClient, PriorLocation, RipeAtlasClient, PING_CREDITS_PER_PROBE,
+    PRIOR_RADIUS_CITY_KM, PRIOR_RADIUS_COUNTRY_KM,
 };
 use validator_map_pipeline::resolver::Resolver;
 use validator_map_pipeline::{Configuration, Pipeline};
@@ -831,7 +831,15 @@ mod tests {
 
     use super::*;
 
-    fn stored(pubkey: &str, gossip: Option<&str>, tpu: Option<&str>, rpc: Option<&str>, signals: Vec<Signal>, tier: ConfidenceTier, lat_lon: Option<(f64, f64)>) -> StoredValidator {
+    fn stored(
+        pubkey: &str,
+        gossip: Option<&str>,
+        tpu: Option<&str>,
+        rpc: Option<&str>,
+        signals: Vec<Signal>,
+        tier: ConfidenceTier,
+        lat_lon: Option<(f64, f64)>,
+    ) -> StoredValidator {
         StoredValidator {
             pubkey: pubkey.into(),
             stake_lamports: 1_000,

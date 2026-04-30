@@ -7,7 +7,9 @@ use std::net::IpAddr;
 
 use validator_map_common::{Result, Signal};
 
-use super::adaptive::{best_in_signals, select_pass0_probes, AdaptiveResult, Pass, PriorLocation, KM_PER_MS_ONE_WAY, MAX_NARROW_RADIUS_KM, PRIOR_RADIUS_CITY_KM};
+use super::adaptive::{
+    best_in_signals, select_pass0_probes, AdaptiveResult, Pass, PriorLocation, KM_PER_MS_ONE_WAY, MAX_NARROW_RADIUS_KM, PRIOR_RADIUS_CITY_KM,
+};
 use super::globalping::{GlobalpingClient, PingResult};
 use super::probes::{Anchor, AnchorRegistry, NearbyProbe};
 use crate::GlobalpingConfig;
@@ -173,4 +175,3 @@ fn build_signals(requested: &[Anchor], results: &[PingResult]) -> Vec<Signal> {
     }
     out
 }
-
