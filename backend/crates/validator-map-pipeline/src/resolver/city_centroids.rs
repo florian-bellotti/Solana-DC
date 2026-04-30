@@ -8,6 +8,8 @@
 //! concentrate — heavy on US/EU/East Asia. Extend as ground-truth
 //! evidence accumulates.
 
+use crate::measurement::haversine_km;
+
 /// (city name, country ISO-2, lat, lon)
 const CITIES: &[(&str, &str, f64, f64)] = &[
     // North America
@@ -124,16 +126,6 @@ pub fn nearest_city(lat: f64, lon: f64, country: Option<&str>, max_km: f64) -> O
         }
     }
     best.map(|(_, name, cc)| (name, cc))
-}
-
-fn haversine_km(lat1: f64, lon1: f64, lat2: f64, lon2: f64) -> f64 {
-    const EARTH_RADIUS_KM: f64 = 6_371.0;
-    let to_rad = std::f64::consts::PI / 180.0;
-    let dlat = (lat2 - lat1) * to_rad;
-    let dlon = (lon2 - lon1) * to_rad;
-    let a = (dlat / 2.0).sin().powi(2) + lat1.to_radians().cos() * lat2.to_radians().cos() * (dlon / 2.0).sin().powi(2);
-    let c = 2.0 * a.sqrt().asin();
-    EARTH_RADIUS_KM * c
 }
 
 #[cfg(test)]

@@ -9,6 +9,11 @@ use validator_map_common::{Error, Result};
 use super::probes::{haversine_km, Anchor};
 use crate::{http, RipeAtlasConfig};
 
+/// How long to wait between successive `wait_for_results` polls. RIPE Atlas
+/// schedules one-offs in roughly the 30–60 s range — polling more often than
+/// every few seconds just burns rate-limit headroom for no win.
+const RESULT_POLL_INTERVAL: Duration = Duration::from_secs(5);
+
 pub struct RipeAtlasClient {
     pub(crate) client: reqwest::Client,
     pub(crate) base_url: String,
@@ -56,7 +61,7 @@ impl RipeAtlasClient {
                 "type": "ping",
                 "af": if target.is_ipv4() { 4 } else { 6 },
                 "is_oneoff": true,
-                "packets": 3,
+                "packets": super::adaptive::RIPE_PACKETS_PER_PING,
                 "description": format!("validator-map ping {target}"),
             }],
             "probes": [{
@@ -97,7 +102,7 @@ impl RipeAtlasClient {
             if std::time::Instant::now() >= deadline {
                 return Err(Error::Measurement(format!("measurement {msm_id} timed out after {:?}", self.timeout)));
             }
-            sleep(Duration::from_secs(5)).await;
+            sleep(RESULT_POLL_INTERVAL).await;
         }
     }
 
@@ -158,14 +163,6 @@ impl RipeAtlasClient {
             .collect();
         found.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
         Ok(found.into_iter().take(n).map(|(_, a)| a).collect())
-    }
-
-    /// Stop a still-running measurement to release reserved budget. We
-    /// schedule one-offs so this is rarely needed.
-    pub async fn stop(&self, msm_id: u64) -> Result<()> {
-        let url = format!("{}/measurements/{msm_id}/", self.base_url);
-        self.client.delete(&url).send().await.map_err(|e| Error::Measurement(format!("stop measurement: {e}")))?;
-        Ok(())
     }
 }
 

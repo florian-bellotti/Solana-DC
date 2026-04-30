@@ -54,10 +54,13 @@ pub struct RipeAtlasConfig {
     pub base_url: String,
     /// Override via env var `APP_RIPE_ATLAS_API_KEY` if you don't want it on disk.
     pub api_key: Option<String>,
-    /// Hard cap on credits consumed in one `ripe-disambiguate` run. RIPE Atlas
-    /// charges 10 credits per ping result. With default 5 probes × 3 passes
-    /// = 150 credits per validator in the worst case (most converge in 1–2
-    /// passes, ≈80–100 credits average).
+    /// Hard cap on credits consumed in one `disambiguate --backend ripe-atlas`
+    /// run. RIPE Atlas charges 2 credits per packet per probe, and we send
+    /// `RIPE_PACKETS_PER_PING = 3` packets (`PING_CREDITS_PER_PROBE = 6`).
+    /// With the default 5 probes × 3 passes that's 90 credits per validator in
+    /// the worst case; most converge in 1–2 passes (≈30–60 credits average).
+    /// Globalping has its own independent budget (`GlobalpingConfig`) and
+    /// packet count (`GlobalpingConfig::packets`).
     pub max_credits_per_run: u64,
     /// How many anchors to ping per pass.
     pub probes_per_pass: usize,

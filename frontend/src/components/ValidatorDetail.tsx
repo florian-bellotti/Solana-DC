@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 import { ConfidenceBadge } from "./ConfidenceBadge";
 import {
@@ -116,24 +116,32 @@ export function ValidatorDetail({ validator, onClose, totalSol, candidate }: Pro
     setEnriching(currentPubkey !== null);
   }
 
+  const [fetchError, setFetchError] = useState<string | null>(null);
+  const [retryToken, setRetryToken] = useState(0);
+
   useEffect(() => {
     if (!validator) return;
     let cancelled = false;
     fetch(`/api/validators/${encodeURIComponent(validator.pubkey)}`, { cache: "no-store" })
-      .then((r) => (r.ok ? r.json() : null))
+      .then((r) => {
+        if (!r.ok) throw new Error(`HTTP ${r.status}`);
+        return r.json();
+      })
       .then((full: StoredValidator | null) => {
         if (cancelled) return;
+        setFetchError(null);
         setEnriched(full);
         setEnriching(false);
       })
-      .catch(() => {
+      .catch((e: unknown) => {
         if (cancelled) return;
+        setFetchError(e instanceof Error ? e.message : "Failed to load validator details");
         setEnriching(false);
       });
     return () => {
       cancelled = true;
     };
-  }, [validator]);
+  }, [validator, retryToken]);
 
   useEffect(() => {
     if (!validator) return;
@@ -143,6 +151,39 @@ export function ValidatorDetail({ validator, onClose, totalSol, candidate }: Pro
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
   }, [validator, onClose]);
+
+  const dialogRef = useRef<HTMLElement | null>(null);
+  const closeRef = useRef<HTMLButtonElement | null>(null);
+  // Focus management for the modal: focus the close button on open so Tab
+  // / Shift+Tab keeps the keyboard inside the dialog. Restores the
+  // previously focused element on close.
+  useEffect(() => {
+    if (!validator) return;
+    const previouslyFocused = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    closeRef.current?.focus();
+    function onKeyDown(e: KeyboardEvent) {
+      if (e.key !== "Tab" || !dialogRef.current) return;
+      const focusables = dialogRef.current.querySelectorAll<HTMLElement>(
+        'a[href], button:not([disabled]), [tabindex]:not([tabindex="-1"]), input:not([disabled]), textarea:not([disabled]), select:not([disabled])',
+      );
+      if (focusables.length === 0) return;
+      const first = focusables[0];
+      const last = focusables[focusables.length - 1];
+      const active = document.activeElement;
+      if (e.shiftKey && active === first) {
+        e.preventDefault();
+        last.focus();
+      } else if (!e.shiftKey && active === last) {
+        e.preventDefault();
+        first.focus();
+      }
+    }
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("keydown", onKeyDown);
+      previouslyFocused?.focus();
+    };
+  }, [validator]);
 
   // Always declared before the early-return so hook ordering stays stable
   // across renders. `effective` falls back to the list-row payload while the
@@ -196,8 +237,6 @@ export function ValidatorDetail({ validator, onClose, totalSol, candidate }: Pro
     locationSubBits.push(location.country);
   }
   const locationSub = locationSubBits.join(", ");
-  const hasCoords =
-    typeof location.latitude === "number" && typeof location.longitude === "number";
 
   return (
     <div className="fixed inset-0 z-40">
@@ -209,7 +248,9 @@ export function ValidatorDetail({ validator, onClose, totalSol, candidate }: Pro
       />
 
       <aside
+        ref={dialogRef}
         role="dialog"
+        aria-modal="true"
         aria-label="Validator details"
         className="absolute right-0 top-0 flex h-full w-full max-w-[480px] flex-col gap-4 overflow-y-auto border-l p-5"
         style={{
@@ -237,6 +278,7 @@ export function ValidatorDetail({ validator, onClose, totalSol, candidate }: Pro
             </button>
           </div>
           <button
+            ref={closeRef}
             type="button"
             onClick={onClose}
             aria-label="Close"
@@ -279,12 +321,15 @@ export function ValidatorDetail({ validator, onClose, totalSol, candidate }: Pro
               DELINQUENT
             </span>
           ) : null}
-          {v.version ? (
-            <span className="text-xs" style={{ color: "var(--fg-muted)", fontFamily: "var(--font-mono)" }}>
-              {clientFromVersion(v.version) ? `${clientFromVersion(v.version)} ` : ""}
-              v{v.version}
-            </span>
-          ) : null}
+          {v.version ? (() => {
+            const client = clientFromVersion(v.version);
+            return (
+              <span className="text-xs" style={{ color: "var(--fg-muted)", fontFamily: "var(--font-mono)" }}>
+                {client ? `${client} ` : ""}
+                v{v.version}
+              </span>
+            );
+          })() : null}
         </div>
 
         {distanceKm !== null ? (
@@ -335,8 +380,8 @@ export function ValidatorDetail({ validator, onClose, totalSol, candidate }: Pro
             <span style={{ color: "var(--fg-subtle)" }}>
               <span className="uppercase tracking-wider">Lat / Lon</span>{" "}
               <span style={{ color: "var(--fg)", fontFamily: "var(--font-mono)" }}>
-                {hasCoords
-                  ? `${location.latitude!.toFixed(4)}, ${location.longitude!.toFixed(4)}`
+                {typeof location.latitude === "number" && typeof location.longitude === "number"
+                  ? `${location.latitude.toFixed(4)}, ${location.longitude.toFixed(4)}`
                   : "—"}
               </span>
             </span>
@@ -365,6 +410,25 @@ export function ValidatorDetail({ validator, onClose, totalSol, candidate }: Pro
           <p className="text-xs" style={{ color: "var(--fg-subtle)" }}>
             Loading active-ping measurements…
           </p>
+        ) : fetchError ? (
+          <div
+            role="alert"
+            className="flex items-center justify-between gap-3 border px-3 py-2 text-xs"
+            style={{ borderColor: "var(--border)", color: "var(--fg-muted)", borderRadius: "var(--radius)" }}
+          >
+            <span>Couldn’t load full validator details ({fetchError}).</span>
+            <button
+              type="button"
+              onClick={() => {
+                setEnriching(true);
+                setRetryToken((n) => n + 1);
+              }}
+              className="text-xs underline-offset-2 hover:underline"
+              style={{ color: "var(--accent)" }}
+            >
+              Retry
+            </button>
+          </div>
         ) : null}
 
         <DetailGrid
@@ -470,9 +534,12 @@ function AuditTrail({
       <ul className="flex flex-col gap-1.5">
         {others.map((sig, idx) => {
           const { label, detail } = describeSignal(sig);
+          // Signal order can change between scans — derive a content-stable
+          // key so React doesn't reuse a DOM node for a different signal.
+          const stableKey = `${sig.type ?? "sig"}-${sig.ip_role ?? "_"}-${detail || idx}`;
           return (
             <li
-              key={`o-${idx}`}
+              key={stableKey}
               className="flex flex-col gap-0.5 border px-3 py-2 text-xs"
               style={{
                 background: "var(--bg-elevated)",
@@ -680,16 +747,16 @@ function PingTable({ pings }: { pings: PingSignal[] }) {
             {pings.map((p, idx) => {
               const source = p.source ?? "ripe_atlas";
               const isRipe = source === "ripe_atlas" && p.probe_id > 0;
-              const coords =
-                p.probe_latitude != null && p.probe_longitude != null
-                  ? `${p.probe_latitude.toFixed(2)},${p.probe_longitude.toFixed(2)}`
-                  : null;
+              const lat = p.probe_latitude;
+              const lon = p.probe_longitude;
+              const coords = typeof lat === "number" && typeof lon === "number" ? `${lat.toFixed(2)},${lon.toFixed(2)}` : null;
+              const fullCoords = typeof lat === "number" && typeof lon === "number" ? `${lat.toFixed(4)}, ${lon.toFixed(4)}` : null;
               const probeRef = isRipe ? `#${p.probe_id}` : null;
               const subtitleParts = [probeRef, coords].filter(Boolean) as string[];
               const tooltipParts = [
                 isRipe ? `RIPE Atlas probe ${p.probe_id}` : null,
                 p.probe_city && p.probe_country ? `${p.probe_city}, ${p.probe_country}` : null,
-                coords ? `${p.probe_latitude!.toFixed(4)}, ${p.probe_longitude!.toFixed(4)}` : null,
+                fullCoords,
               ].filter(Boolean) as string[];
               return (
                 <tr

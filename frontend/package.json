@@ -9,11 +9,7 @@
     "lint": "eslint"
   },
   "dependencies": {
-    "@types/d3-transition": "^3.0.9",
-    "d3-geo": "^3.1.1",
-    "d3-selection": "^3.0.0",
-    "d3-transition": "^3.0.1",
-    "d3-zoom": "^3.0.0",
+    "@tanstack/react-virtual": "^3.13.24",
     "maplibre-gl": "^5.24.0",
     "next": "16.2.4",
     "react": "19.2.4",
@@ -24,9 +20,6 @@
   },
   "devDependencies": {
     "@tailwindcss/postcss": "^4",
-    "@types/d3-geo": "^3.1.0",
-    "@types/d3-selection": "^3.0.11",
-    "@types/d3-zoom": "^3.0.8",
     "@types/geojson": "^7946.0.16",
     "@types/node": "^20",
     "@types/react": "^19",
@@ -35,7 +28,6 @@
     "@types/topojson-specification": "^1.0.5",
     "eslint": "^9",
     "eslint-config-next": "16.2.4",
-    "puppeteer-core": "^24.42.0",
     "tailwindcss": "^4",
     "typescript": "^5"
   }

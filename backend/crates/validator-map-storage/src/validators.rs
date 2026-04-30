@@ -117,13 +117,18 @@ impl<'a> ValidatorRepo<'a> {
         let mut q = sqlx::query(&sql);
         q = bind_where(q, query);
         let row = q.fetch_one(self.db.pool()).await.map_err(|e| Error::Storage(format!("count validators: {e}")))?;
-        Ok(row.try_get::<i64, _>("c").unwrap_or(0))
+        row.try_get::<i64, _>("c").map_err(|e| Error::Storage(format!("count validators: missing 'c' column: {e}")))
     }
 
     /// Distinct hosting providers (ASN org) with validator count and total
     /// staked SOL each. Surfaces concentration risk — Solana mainnet's top
     /// provider hosts a majority of stake, which the frontend visualises
     /// prominently. Sorted by total stake desc.
+    ///
+    /// ASN orgs are canonicalised before aggregation: a single corporate
+    /// brand (e.g. Cherry Servers) routinely operates several distinct
+    /// `*-AS` strings, and counting those as separate providers understates
+    /// real concentration. See `canonicalize_provider`.
     pub async fn providers(&self) -> Result<Vec<ProviderStake>> {
         let rows = sqlx::query(
             r#"
@@ -135,28 +140,39 @@ impl<'a> ValidatorRepo<'a> {
               AND json_extract(location_json, '$.asn.org') IS NOT NULL
               AND json_extract(location_json, '$.asn.org') <> ''
             GROUP BY provider
-            ORDER BY stake DESC
             "#,
         )
         .fetch_all(self.db.pool())
         .await
         .map_err(|e| Error::Storage(format!("providers: {e}")))?;
 
-        Ok(rows
-            .into_iter()
-            .filter_map(|r| {
-                let provider: Option<String> = r.try_get("provider").ok();
-                let count: i64 = r.try_get("c").ok()?;
-                // SQLite SUM over a u64 column comes back as i64 — fine
-                // since total mainnet stake (~10^17 lamports) fits.
-                let stake: i64 = r.try_get("stake").ok()?;
-                provider.map(|p| ProviderStake {
-                    provider: p,
-                    validators: count,
-                    stake_lamports: stake.max(0) as u64,
-                })
-            })
-            .collect())
+        let mut by_canonical: std::collections::HashMap<String, ProviderStake> = std::collections::HashMap::new();
+        for r in rows {
+            let provider: Option<String> = r.try_get("provider").ok();
+            let Some(provider) = provider else { continue };
+            let count: i64 = match r.try_get("c") {
+                Ok(c) => c,
+                Err(_) => continue,
+            };
+            // SQLite SUM over a u64 column comes back as i64 — fine
+            // since total mainnet stake (~10^17 lamports) fits.
+            let stake: i64 = match r.try_get("stake") {
+                Ok(s) => s,
+                Err(_) => continue,
+            };
+            let canonical = canonicalize_provider(&provider);
+            let entry = by_canonical.entry(canonical.clone()).or_insert(ProviderStake {
+                provider: canonical,
+                validators: 0,
+                stake_lamports: 0,
+            });
+            entry.validators += count;
+            entry.stake_lamports = entry.stake_lamports.saturating_add(stake.max(0) as u64);
+        }
+
+        let mut out: Vec<ProviderStake> = by_canonical.into_values().collect();
+        out.sort_by(|a, b| b.stake_lamports.cmp(&a.stake_lamports));
+        Ok(out)
     }
 
     /// Distinct countries with the count of validators in each. Sorted by count desc.
@@ -358,4 +374,43 @@ impl StoredValidator {
 
 fn map_err(e: sqlx::Error) -> Error {
     Error::Storage(format!("row decode: {e}"))
+}
+
+/// Map an ASN org string from the IP→ASN dataset to a stable, brand-level
+/// provider name. Operators with several ASNs would otherwise be counted as
+/// separate providers and the decentralization-view "providers to halt"
+/// metric would understate concentration.
+///
+/// Conservative by design: only fold strings we are sure share an operator.
+/// Unknown orgs pass through untouched.
+pub fn canonicalize_provider(org: &str) -> String {
+    let trimmed = org.trim();
+    let upper = trimmed.to_ascii_uppercase();
+    if upper.starts_with("CHERRYSERVERS") {
+        return "Cherry Servers".to_string();
+    }
+    trimmed.to_string()
+}
+
+#[cfg(test)]
+mod canonicalize_provider_tests {
+    use super::canonicalize_provider;
+
+    #[test]
+    fn folds_all_cherry_servers_asn_variants() {
+        for v in ["CHERRYSERVERS1-AS", "CHERRYSERVERS2-AS", "CHERRYSERVERS5-AS", "CHERRYSERVERS6-AS"] {
+            assert_eq!(canonicalize_provider(v), "Cherry Servers");
+        }
+    }
+
+    #[test]
+    fn passes_unknown_org_through() {
+        assert_eq!(canonicalize_provider("TERASWITCH"), "TERASWITCH");
+        assert_eq!(canonicalize_provider("OVH"), "OVH");
+    }
+
+    #[test]
+    fn trims_whitespace() {
+        assert_eq!(canonicalize_provider("  AMAZON-02  "), "AMAZON-02");
+    }
 }

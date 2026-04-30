@@ -49,7 +49,7 @@ impl Pipeline {
                 by_role.tpu.push(s.clone());
             }
         }
-        let (location, confidence) = self.resolver.resolve_by_role(&validator, &by_role);
+        let (location, confidence) = self.resolver.resolve_by_role(&by_role);
         Resolution {
             validator,
             location,

@@ -670,7 +670,7 @@ function MetricToggle({
   return (
     <div
       className="absolute right-3 top-3 z-10 inline-flex items-center gap-1 border p-1"
-      role="tablist"
+      role="group"
       aria-label="Cluster metric"
       style={{
         background: "var(--bg-overlay)",
@@ -686,8 +686,7 @@ function MetricToggle({
           <button
             key={m}
             type="button"
-            role="tab"
-            aria-selected={active}
+            aria-pressed={active}
             onClick={() => onChange(m)}
             className="px-3 py-1 text-[11px] font-bold uppercase tracking-[0.16em] transition"
             style={{

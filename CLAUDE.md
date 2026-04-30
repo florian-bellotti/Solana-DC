@@ -8,7 +8,7 @@ Locate Solana mainnet validators at datacenter granularity so HFT traders can pi
 validator-map/
 ├── backend/             # Rust workspace — scanner + private HTTP API
 ├── frontend/            # Next.js UI consuming the API
-├── docker-compose.yml   # 4-service stack: api, scanner, scanner-disambiguate, frontend
+├── docker-compose.yml   # backend stack only: api, scanner, scanner-disambiguate{,-ripe} (profile-gated). Frontend deploys on Vercel separately.
 └── DEPLOY.md            # bootstrap + maintenance instructions
 ```
 
@@ -21,7 +21,7 @@ Each subproject has its own `CLAUDE.md` with detailed conventions:
 
 - **Backend (local):** `cd backend && cargo build --all && cargo test --all`. Run the API: `cargo run --bin validator-map-api`. Run the scanner once: `cargo run --bin validator-map-scanner -- --once`.
 - **Frontend (local):** `cd frontend && pnpm install && pnpm dev` (port 3000, proxies to backend on `127.0.0.1:8080`).
-- **Full stack (Docker):** `docker compose up -d` from the repo root. Host ports: `127.0.0.1:8090` (api), `:3000` (frontend). See `DEPLOY.md`.
+- **Backend stack (Docker):** `docker compose up -d` from the repo root brings up the API on host port `8090` plus the scheduled scanner. The frontend runs on Vercel and reaches the API via `BACKEND_URL`; for local UI dev use `pnpm dev` in `frontend/`. See `DEPLOY.md`.
 - The two halves are decoupled: backend produces JSON; frontend consumes it via a private Next.js boundary. No shared build system.
 
 ## Git

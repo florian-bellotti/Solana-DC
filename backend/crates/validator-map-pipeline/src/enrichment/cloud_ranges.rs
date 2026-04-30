@@ -69,10 +69,6 @@ impl CloudRangesEnricher {
 
 #[async_trait]
 impl Enricher for CloudRangesEnricher {
-    fn name(&self) -> &'static str {
-        "cloud_ranges"
-    }
-
     async fn enrich(&self, ip: IpAddr) -> Vec<Signal> {
         self.entries
             .iter()

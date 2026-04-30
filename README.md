@@ -7,7 +7,7 @@ The project is split into two halves:
 | Folder | Stack | Role |
 |---|---|---|
 | [`backend/`](backend/CLAUDE.md) | Rust workspace (5 crates, 2 binaries) — `axum`, `sqlx`, `tokio`, `reqwest`, `hickory-resolver`, `maxminddb` | Periodic scanner + private HTTP API. Resolves each validator to (datacenter / city / country / unknown) by combining rDNS, cloud IP-range matching, iptoasn, MaxMind GeoLite2, RDAP, PeeringDB, and on-demand active ping (RIPE Atlas / Globalping). |
-| [`frontend/`](frontend/CLAUDE.md) | Next.js 16 (App Router), React 19, Tailwind v4, maplibre-gl | Bento UI — world map, hosting concentration analytics, country / tier filters, validator drawer with audit trail. |
+| [`frontend/`](frontend/CLAUDE.md) | Next.js 16 (App Router), React 19, Tailwind v4, maplibre-gl | Bento UI — world map, hosting concentration analytics, decentralization view, validator drawer with audit trail. |
 
 Backend writes JSON; frontend consumes it via a Next.js server-only boundary. The browser never touches the backend directly, so the API stays bound to localhost without auth.
 
@@ -143,7 +143,7 @@ docker compose --profile disambiguate up -d scanner-disambiguate
 docker compose logs -f scanner-disambiguate
 ```
 
-Host ports: `127.0.0.1:8090` (API), `:3000` (UI). Full deployment guide and operations notes in [`DEPLOY.md`](DEPLOY.md).
+The compose stack only ships the backend (`api` on host port `8090`, plus the `scanner` and the profile-gated `scanner-disambiguate{,-ripe}` jobs). The frontend is deployed separately on Vercel and reaches the host via `BACKEND_URL`. Full deployment guide and operations notes in [`DEPLOY.md`](DEPLOY.md).
 
 ---
 
@@ -153,7 +153,7 @@ Host ports: `127.0.0.1:8090` (API), `:3000` (UI). Full deployment guide and oper
 validator-map/
 ├── README.md             # this file
 ├── DEPLOY.md             # production / server deployment guide
-├── docker-compose.yml    # 4-service stack (api, scanner, scanner-disambiguate, frontend)
+├── docker-compose.yml    # backend stack (api, scanner, scanner-disambiguate{,-ripe} profile-gated)
 ├── CLAUDE.md             # cross-cutting conventions for AI assistants
 ├── backend/
 │   ├── CLAUDE.md         # backend deep-dive

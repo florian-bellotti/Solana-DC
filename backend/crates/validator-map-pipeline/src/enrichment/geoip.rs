@@ -26,10 +26,6 @@ impl GeoIpEnricher {
 
 #[async_trait]
 impl Enricher for GeoIpEnricher {
-    fn name(&self) -> &'static str {
-        "geoip"
-    }
-
     async fn enrich(&self, ip: IpAddr) -> Vec<Signal> {
         let mut signals = Vec::new();
 

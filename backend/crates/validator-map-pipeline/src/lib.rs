@@ -1,5 +1,5 @@
 pub mod enrichment;
-pub mod http;
+pub(crate) mod http;
 pub mod measurement;
 pub mod resolver;
 pub mod source;

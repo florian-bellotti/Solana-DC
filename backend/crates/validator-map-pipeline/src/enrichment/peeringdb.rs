@@ -39,7 +39,7 @@ impl PeeringdbEnricher {
         }
         let key = asn.to_string();
 
-        if let Some(cached) = self.cache.get::<Vec<Facility>>(NAMESPACE, &key, self.cache_ttl_seconds) {
+        if let Some(cached) = self.cache.get::<Vec<Facility>>(NAMESPACE, &key, self.cache_ttl_seconds).await {
             return cached.into_iter().map(Signal::PeeringdbFacility).collect();
         }
 
@@ -47,7 +47,7 @@ impl PeeringdbEnricher {
             Some(f) => f,
             None => return Vec::new(),
         };
-        self.cache.set(NAMESPACE, &key, &facilities);
+        self.cache.set(NAMESPACE, &key, &facilities).await;
         facilities.into_iter().map(Signal::PeeringdbFacility).collect()
     }
 

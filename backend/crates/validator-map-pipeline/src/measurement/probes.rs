@@ -136,44 +136,12 @@ impl AnchorRegistry {
         selected
     }
 
-    /// Returns up to `n` anchors within `radius_km` of the given centre,
-    /// chosen via the same farthest-point algorithm so they spread out
-    /// inside the disc rather than clustering.
-    pub fn select_within_radius(&self, center_lat: f64, center_lon: f64, radius_km: f64, n: usize) -> Vec<&Anchor> {
-        let in_radius: Vec<&Anchor> = self.anchors.iter().filter(|a| haversine_km(center_lat, center_lon, a.latitude, a.longitude) <= radius_km).collect();
-        if in_radius.is_empty() {
-            return Vec::new();
-        }
-        let take = n.min(in_radius.len());
-        let mut selected: Vec<&Anchor> = Vec::with_capacity(take);
-        selected.push(in_radius[0]);
-        while selected.len() < take {
-            let next = in_radius.iter().filter(|a| !selected.iter().any(|s| s.probe_id == a.probe_id)).max_by(|a, b| {
-                let da = min_distance_km(a, &selected);
-                let db = min_distance_km(b, &selected);
-                da.partial_cmp(&db).unwrap_or(std::cmp::Ordering::Equal)
-            });
-            match next {
-                Some(a) => selected.push(a),
-                None => break,
-            }
-        }
-        selected
-    }
-
-    pub fn find_by_probe_id(&self, probe_id: u64) -> Option<&Anchor> {
-        self.anchors.iter().find(|a| a.probe_id == probe_id)
-    }
-
     /// Selection helper for adaptive narrowing passes. Filters anchors
     /// within `radius_km` of the centre, excludes those whose city already
     /// appeared in a previous pass (avoids re-pinging the same metro), and
     /// returns up to `n` picks: the **closest-to-centre** anchor first,
     /// then farthest-point sampling from that seed to spread around the
-    /// disc for triangulation. This is materially different from
-    /// `select_within_radius` which seeds from `anchors[0]` and tends to
-    /// re-pick the same global spread on every narrowing pass when the
-    /// radius is large.
+    /// disc for triangulation.
     pub fn select_for_narrowing(
         &self,
         center_lat: f64,
@@ -536,37 +504,6 @@ mod tests {
             assert_eq!(s.len(), 2);
             assert_eq!(s[0].probe_id, 1);
             assert_eq!(s[1].probe_id, 3);
-        }
-    }
-
-    mod select_within_radius {
-        use super::*;
-
-        #[test]
-        fn should_filter_to_anchors_within_radius() {
-            // Given
-            let r = registry(vec![
-                anchor(1, "Paris", "FR", 48.85, 2.35),
-                anchor(2, "Brussels", "BE", 50.85, 4.35),
-                anchor(3, "Tokyo", "JP", 35.69, 139.69),
-            ]);
-            // When — 500 km around Paris
-            let s = r.select_within_radius(48.85, 2.35, 500.0, 5);
-            // Then — Paris and Brussels in, Tokyo out
-            assert_eq!(s.len(), 2);
-            let ids: std::collections::HashSet<u64> = s.iter().map(|a| a.probe_id).collect();
-            assert!(ids.contains(&1));
-            assert!(ids.contains(&2));
-        }
-
-        #[test]
-        fn should_return_empty_when_no_anchor_in_radius() {
-            // Given
-            let r = registry(vec![anchor(1, "Tokyo", "JP", 35.69, 139.69)]);
-            // When — 100 km around Paris
-            let s = r.select_within_radius(48.85, 2.35, 100.0, 5);
-            // Then
-            assert!(s.is_empty());
         }
     }
 

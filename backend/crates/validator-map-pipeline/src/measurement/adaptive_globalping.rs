@@ -7,14 +7,10 @@ use std::net::IpAddr;
 
 use validator_map_common::{Result, Signal};
 
-use super::adaptive::{select_pass0_probes, AdaptiveResult, Pass, PriorLocation, MAX_NARROW_RADIUS_KM, PRIOR_RADIUS_CITY_KM};
+use super::adaptive::{best_in_signals, select_pass0_probes, AdaptiveResult, Pass, PriorLocation, KM_PER_MS_ONE_WAY, MAX_NARROW_RADIUS_KM, PRIOR_RADIUS_CITY_KM};
 use super::globalping::{GlobalpingClient, PingResult};
 use super::probes::{Anchor, AnchorRegistry, NearbyProbe};
 use crate::GlobalpingConfig;
-
-/// Speed-of-light upper bound for one-way RTT-derived distance, in km/ms.
-/// Mirrors the RIPE Atlas variant.
-const KM_PER_MS_ONE_WAY: f64 = 100.0;
 
 pub async fn globalping_adaptive_locate(
     client: &GlobalpingClient,
@@ -178,21 +174,3 @@ fn build_signals(requested: &[Anchor], results: &[PingResult]) -> Vec<Signal> {
     out
 }
 
-fn best_in_signals(signals: &[Signal]) -> (Option<f64>, Option<u64>, Option<f64>, Option<f64>) {
-    signals
-        .iter()
-        .filter_map(|s| match s {
-            Signal::ActivePingLatency {
-                rtt_ms,
-                probe_id,
-                probe_latitude,
-                probe_longitude,
-                ..
-            } => Some((*rtt_ms, *probe_id, *probe_latitude, *probe_longitude)),
-            _ => None,
-        })
-        .fold((None, None, None, None), |acc, (rtt, id, lat, lon)| match acc {
-            (Some(prev), _, _, _) if prev <= rtt => acc,
-            _ => (Some(rtt), Some(id), lat, lon),
-        })
-}

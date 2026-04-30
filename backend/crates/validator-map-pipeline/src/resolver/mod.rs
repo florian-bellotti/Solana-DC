@@ -1,4 +1,4 @@
-use validator_map_common::{Confidence, ConfidenceTier, Facility, Location, Signal, SplitDeployment, Validator};
+use validator_map_common::{Confidence, ConfidenceTier, Facility, Location, Signal, SplitDeployment};
 
 mod city_centroids;
 mod country_centroids;
@@ -6,6 +6,7 @@ use city_centroids::nearest_city;
 use country_centroids::centroid;
 
 use crate::enrichment::EnrichmentByRole;
+use crate::measurement::haversine_km;
 
 #[derive(Default)]
 pub struct Resolver;
@@ -15,21 +16,13 @@ impl Resolver {
         Self
     }
 
-    /// Single-IP resolve. Used by the disambiguate paths that re-resolve
-    /// a stored validator after appending fresh `ActivePingLatency` signals
-    /// — those flows don't have per-role buckets to begin with.
-    pub fn resolve(&self, _validator: &Validator, signals: &[Signal]) -> (Location, Confidence) {
-        let resolved = resolve_single(signals);
-        (resolved.location, resolved.confidence)
-    }
-
     /// Per-role resolve: enriches each (gossip / TPU / RPC) IP independently,
     /// picks the **TPU**-derived location as primary (gossip is the fallback),
     /// and surfaces a `SplitDeployment` record when roles diverge across
     /// cities. For HFT this matters because the TPU IP is the colocation
     /// target — a validator with gossip on AWS Ashburn but TPU in NYC should
     /// be reported as NYC.
-    pub fn resolve_by_role(&self, _validator: &Validator, by_role: &EnrichmentByRole) -> (Location, Confidence) {
+    pub fn resolve_by_role(&self, by_role: &EnrichmentByRole) -> (Location, Confidence) {
         let g = if by_role.gossip.is_empty() {
             None
         } else {
@@ -294,8 +287,6 @@ fn resolve_single(signals: &[Signal]) -> Resolved {
                 location.longitude = Some(cen_lon);
             }
         }
-
-        let _ = closest; // keep variable in scope without unused warning
     }
 
     // Fallback: if nothing above raised the tier, fall back to whatever
@@ -363,18 +354,6 @@ struct ClosestProbe<'a> {
     probe_country: &'a Option<String>,
     probe_latitude: Option<f64>,
     probe_longitude: Option<f64>,
-}
-
-/// Great-circle distance in km. Used to decide whether an active-ping
-/// override has actually moved meaningfully — Newark / NYC at 16 km is
-/// the same metro for HFT and shouldn't displace each other.
-fn haversine_km(lat1: f64, lon1: f64, lat2: f64, lon2: f64) -> f64 {
-    const R: f64 = 6_371.0;
-    let to_rad = std::f64::consts::PI / 180.0;
-    let dlat = (lat2 - lat1) * to_rad;
-    let dlon = (lon2 - lon1) * to_rad;
-    let a = (dlat / 2.0).sin().powi(2) + lat1.to_radians().cos() * lat2.to_radians().cos() * (dlon / 2.0).sin().powi(2);
-    2.0 * R * a.sqrt().asin()
 }
 
 /// Loose-equality check for city names. Tolerates "Frankfurt am Main" vs
@@ -604,9 +583,17 @@ fn matches_ip_dash_pattern(host: &str, tld: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use ipnet::IpNet;
-    use validator_map_common::Asn;
+    use validator_map_common::{Asn, Validator};
 
     use super::*;
+
+    /// Test-only single-IP resolve. The production code only exposes
+    /// `resolve_by_role`; the scoring tests below were written against the
+    /// flat-signals shape because that's what the rules operate on.
+    fn resolve_signals(signals: &[Signal]) -> (Location, Confidence) {
+        let r = resolve_single(signals);
+        (r.location, r.confidence)
+    }
 
     fn validator() -> Validator {
         Validator {
@@ -711,7 +698,7 @@ mod tests {
                 cidr: "1.0.0.0/8".parse::<IpNet>().unwrap(),
                 ip_role: None,
             }];
-            let (location, confidence) = Resolver::new().resolve(&validator(), &signals);
+            let (location, confidence) = resolve_signals(&signals);
             assert_eq!(confidence.tier, ConfidenceTier::Datacenter);
             assert!(confidence.score >= 0.85);
             assert!(location.datacenter.is_some());
@@ -727,7 +714,7 @@ mod tests {
                 },
                 Signal::PeeringdbFacility(facility("Hetzner FSN1-DC1", "Falkenstein", "DE", Some(50.5), Some(12.4))),
             ];
-            let (location, confidence) = Resolver::new().resolve(&validator(), &signals);
+            let (location, confidence) = resolve_signals(&signals);
             assert_eq!(confidence.tier, ConfidenceTier::Datacenter);
             assert_eq!(location.city.as_deref(), Some("Falkenstein"));
             assert_eq!(location.country.as_deref(), Some("DE"));
@@ -745,7 +732,7 @@ mod tests {
                 Signal::PeeringdbFacility(facility("Provider FSN1", "Falkenstein", "DE", None, None)),
                 Signal::PeeringdbFacility(facility("Provider HEL1", "Helsinki", "FI", None, None)),
             ];
-            let (location, confidence) = Resolver::new().resolve(&validator(), &signals);
+            let (location, confidence) = resolve_signals(&signals);
             assert_eq!(confidence.tier, ConfidenceTier::Unknown);
             assert!(location.datacenter.is_none());
         }
@@ -760,7 +747,7 @@ mod tests {
                 Signal::PeeringdbFacility(facility("Provider A", "Frankfurt", "DE", None, None)),
                 Signal::PeeringdbFacility(facility("Provider B", "Munich", "DE", None, None)),
             ];
-            let (location, confidence) = Resolver::new().resolve(&validator(), &signals);
+            let (location, confidence) = resolve_signals(&signals);
             assert_eq!(confidence.tier, ConfidenceTier::Country);
             assert_eq!(location.country.as_deref(), Some("DE"));
         }
@@ -777,7 +764,7 @@ mod tests {
                     ip_role: None,
                 },
             ];
-            let (location, confidence) = Resolver::new().resolve(&validator(), &signals);
+            let (location, confidence) = resolve_signals(&signals);
             assert_eq!(location.country.as_deref(), Some("JP"));
             assert_eq!(location.city.as_deref(), Some("Tokyo"));
             assert_eq!(confidence.tier, ConfidenceTier::City);
@@ -798,7 +785,7 @@ mod tests {
                     ip_role: None,
                 },
             ];
-            let (location, confidence) = Resolver::new().resolve(&validator(), &signals);
+            let (location, confidence) = resolve_signals(&signals);
             assert_eq!(confidence.tier, ConfidenceTier::City);
             assert_eq!(location.city.as_deref(), Some("Toronto"));
             assert_eq!(location.country.as_deref(), Some("CA"));
@@ -813,7 +800,7 @@ mod tests {
                 longitude: Some(-40.0),
                 ip_role: None,
             }];
-            let (location, confidence) = Resolver::new().resolve(&validator(), &signals);
+            let (location, confidence) = resolve_signals(&signals);
             assert_eq!(confidence.tier, ConfidenceTier::Country);
             assert!(location.city.is_none());
         }
@@ -837,7 +824,7 @@ mod tests {
                 active_ping(6151, "Frankfurt am Main", "DE", 50.11, 8.68, 1.2),
                 active_ping(6207, "Amsterdam", "NL", 52.37, 4.89, 7.5),
             ];
-            let (location, confidence) = Resolver::new().resolve(&validator(), &signals);
+            let (location, confidence) = resolve_signals(&signals);
             assert_eq!(confidence.tier, ConfidenceTier::City);
             assert_eq!(location.city.as_deref(), Some("Frankfurt am Main"));
             assert_eq!(location.country.as_deref(), Some("DE"));
@@ -850,7 +837,7 @@ mod tests {
                 Signal::Iptoasn(asn(0, Some("DE"))),
                 active_ping(6151, "Frankfurt am Main", "DE", 50.11, 8.68, 5.5),
             ];
-            let (location, confidence) = Resolver::new().resolve(&validator(), &signals);
+            let (location, confidence) = resolve_signals(&signals);
             assert_eq!(confidence.tier, ConfidenceTier::Country);
             assert!(location.city.is_none());
         }
@@ -869,7 +856,7 @@ mod tests {
                 },
                 active_ping(6555, "Berlin", "DE", 52.52, 13.40, 0.9),
             ];
-            let (location, _) = Resolver::new().resolve(&validator(), &signals);
+            let (location, _) = resolve_signals(&signals);
             assert_eq!(location.city.as_deref(), Some("Berlin"));
         }
 
@@ -888,7 +875,7 @@ mod tests {
                 },
                 active_ping(6151, "Frankfurt", "DE", 50.11, 8.68, 0.78),
             ];
-            let (location, _) = Resolver::new().resolve(&validator(), &signals);
+            let (location, _) = resolve_signals(&signals);
             assert_eq!(location.city.as_deref(), Some("Frankfurt"));
             assert_eq!(location.country.as_deref(), Some("DE"));
         }
@@ -907,7 +894,7 @@ mod tests {
                 },
                 active_ping(6024, "New York", "US", 40.7128, -74.0060, 1.69),
             ];
-            let (location, _) = Resolver::new().resolve(&validator(), &signals);
+            let (location, _) = resolve_signals(&signals);
             assert_eq!(location.city.as_deref(), Some("Newark"), "Newark should survive a same-metro NY probe");
         }
 
@@ -924,7 +911,7 @@ mod tests {
                 },
                 active_ping(6151, "Frankfurt", "DE", 50.11, 8.68, 0.78),
             ];
-            let (location, _) = Resolver::new().resolve(&validator(), &signals);
+            let (location, _) = resolve_signals(&signals);
             assert_eq!(location.city.as_deref(), Some("Frankfurt am Main"));
         }
 
@@ -944,7 +931,7 @@ mod tests {
                 },
                 active_ping(6024, "New York", "US", 40.71, -74.01, 1.2),
             ];
-            let (location, confidence) = Resolver::new().resolve(&validator(), &signals);
+            let (location, confidence) = resolve_signals(&signals);
             assert_eq!(location.city.as_deref(), Some("New York"));
             assert_eq!(location.country.as_deref(), Some("US"));
             assert!(confidence.score >= 0.65);
@@ -959,7 +946,7 @@ mod tests {
                 active_ping(2, "New York", "US", 40.71, -74.01, 16.0),
                 active_ping(3, "Atlanta", "US", 33.75, -84.39, 25.0),
             ];
-            let (location, _) = Resolver::new().resolve(&validator(), &signals);
+            let (location, _) = resolve_signals(&signals);
             // Closest probe is Toronto (1ms). Lat/lon should be near
             // Toronto but slightly pulled south by NY/Atlanta — so latitude
             // should be just under 43.65.
@@ -997,7 +984,7 @@ mod tests {
                 Signal::PeeringdbFacility(facility("Equinix TY2 - Tokyo", "Tokyo", "JP", None, None)),
                 Signal::PeeringdbFacility(facility("QTS Piscataway (PNJ1)", "Piscataway", "US", None, None)),
             ];
-            let (location, confidence) = Resolver::new().resolve(&validator(), &signals);
+            let (location, confidence) = resolve_signals(&signals);
             assert_eq!(confidence.tier, ConfidenceTier::Datacenter, "should promote via single Newark facility");
             assert_eq!(location.datacenter.as_ref().unwrap().name, "165 Halsey Meet-Me Room");
             assert_eq!(location.city.as_deref(), Some("Newark"));
@@ -1019,7 +1006,7 @@ mod tests {
                 Signal::PeeringdbFacility(facility("Equinix LA1", "Los Angeles", "US", None, None)),
                 Signal::PeeringdbFacility(facility("Equinix FR5", "Frankfurt", "DE", None, None)),
             ];
-            let (location, confidence) = Resolver::new().resolve(&validator(), &signals);
+            let (location, confidence) = resolve_signals(&signals);
             assert_eq!(confidence.tier, ConfidenceTier::Datacenter);
             assert_eq!(location.datacenter.unwrap().name, "Equinix TY7");
         }
@@ -1038,7 +1025,7 @@ mod tests {
                 Signal::PeeringdbFacility(facility("Equinix TY7", "Tokyo", "JP", None, None)),
                 Signal::PeeringdbFacility(facility("Equinix TY10", "Tokyo", "JP", None, None)),
             ];
-            let (location, confidence) = Resolver::new().resolve(&validator(), &signals);
+            let (location, confidence) = resolve_signals(&signals);
             // Multiple Tokyo facilities — can't disambiguate, stay at City.
             assert_eq!(confidence.tier, ConfidenceTier::City);
             assert!(location.datacenter.is_none());
@@ -1050,7 +1037,7 @@ mod tests {
                 Signal::Iptoasn(asn(16125, Some("LT"))),
                 Signal::PeeringdbFacility(facility("Cherry Servers Vilnius", "Vilnius", "LT", Some(54.7), Some(25.3))),
             ];
-            let (location, confidence) = Resolver::new().resolve(&validator(), &signals);
+            let (location, confidence) = resolve_signals(&signals);
             assert_eq!(confidence.tier, ConfidenceTier::Datacenter);
             assert_eq!(location.city.as_deref(), Some("Vilnius"));
             assert_eq!(location.country.as_deref(), Some("LT"));
@@ -1068,7 +1055,7 @@ mod tests {
                 },
                 Signal::PeeringdbFacility(facility("Equinix CH2", "Chicago", "US", Some(41.85), Some(-87.65))),
             ];
-            let (location, confidence) = Resolver::new().resolve(&validator(), &signals);
+            let (location, confidence) = resolve_signals(&signals);
             assert_eq!(confidence.tier, ConfidenceTier::Datacenter);
             assert_eq!(location.latitude, Some(41.85));
             assert_eq!(location.longitude, Some(-87.65));
@@ -1086,7 +1073,7 @@ mod tests {
                 Signal::PeeringdbFacility(facility("Equinix FR5", "Pantin", "FR", None, None)),
                 Signal::PeeringdbFacility(facility("Equinix LD8", "London", "GB", None, None)),
             ];
-            let (location, confidence) = Resolver::new().resolve(&validator(), &signals);
+            let (location, confidence) = resolve_signals(&signals);
             assert_eq!(confidence.tier, ConfidenceTier::Country);
             assert_eq!(location.country.as_deref(), Some("FR"));
         }
@@ -1094,7 +1081,7 @@ mod tests {
         #[test]
         fn should_fall_back_to_country_centroid_when_only_country_known() {
             let signals = vec![Signal::Iptoasn(asn(16276, Some("FR")))];
-            let (location, confidence) = Resolver::new().resolve(&validator(), &signals);
+            let (location, confidence) = resolve_signals(&signals);
             assert_eq!(confidence.tier, ConfidenceTier::Country);
             assert_eq!(location.country.as_deref(), Some("FR"));
             assert!(location.latitude.is_some());
@@ -1125,7 +1112,7 @@ mod tests {
                 tpu: role_signals(IpRole::Tpu, "New York", "US", 40.71, -74.01),
                 rpc: Vec::new(),
             };
-            let (location, _) = Resolver::new().resolve_by_role(&validator(), &by_role);
+            let (location, _) = Resolver::new().resolve_by_role(&by_role);
             assert_eq!(location.city.as_deref(), Some("New York"));
             assert!(location.split_deployment.is_some());
             let split = location.split_deployment.unwrap();
@@ -1140,7 +1127,7 @@ mod tests {
                 tpu: role_signals(IpRole::Tpu, "Tokyo", "JP", 35.68, 139.69),
                 rpc: Vec::new(),
             };
-            let (location, _) = Resolver::new().resolve_by_role(&validator(), &by_role);
+            let (location, _) = Resolver::new().resolve_by_role(&by_role);
             assert_eq!(location.city.as_deref(), Some("Tokyo"));
             assert!(location.split_deployment.is_none());
         }
@@ -1183,7 +1170,7 @@ mod tests {
                 ],
                 rpc: Vec::new(),
             };
-            let (location, confidence) = Resolver::new().resolve_by_role(&validator(), &by_role);
+            let (location, confidence) = Resolver::new().resolve_by_role(&by_role);
             assert_eq!(confidence.tier, ConfidenceTier::Datacenter);
             assert_eq!(location.datacenter.as_ref().unwrap().name, "165 Halsey Meet-Me Room");
             assert_eq!(location.city.as_deref(), Some("Newark"));
@@ -1198,7 +1185,7 @@ mod tests {
                 tpu: Vec::new(),
                 rpc: Vec::new(),
             };
-            let (location, _) = Resolver::new().resolve_by_role(&validator(), &by_role);
+            let (location, _) = Resolver::new().resolve_by_role(&by_role);
             assert_eq!(location.city.as_deref(), Some("Frankfurt"));
             assert!(location.split_deployment.is_none());
         }

@@ -84,10 +84,6 @@ impl IptoasnEnricher {
 
 #[async_trait]
 impl Enricher for IptoasnEnricher {
-    fn name(&self) -> &'static str {
-        "iptoasn"
-    }
-
     async fn enrich(&self, ip: IpAddr) -> Vec<Signal> {
         let v4 = match ip {
             IpAddr::V4(v) => v,

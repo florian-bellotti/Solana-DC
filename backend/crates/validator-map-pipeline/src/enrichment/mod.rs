@@ -5,7 +5,6 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use futures::future::join_all;
 use validator_map_common::{IpRole, Result, Signal, Validator};
-
 use crate::Configuration;
 
 mod cloud_ranges;
@@ -31,7 +30,6 @@ pub use rdns::*;
 
 #[async_trait]
 pub trait Enricher: Send + Sync {
-    fn name(&self) -> &'static str;
     async fn enrich(&self, ip: IpAddr) -> Vec<Signal>;
 }
 
@@ -134,14 +132,6 @@ impl Enrichers {
         }
 
         signals
-    }
-
-    /// Backwards-compatible single-IP entry point. Kept for the
-    /// `ripe-disambiguate` / `globalping-disambiguate` re-resolve paths,
-    /// which only operate on whichever IP they pinged.
-    pub async fn run(&self, validator: &Validator) -> Vec<Signal> {
-        let by_role = self.run_per_role(validator).await;
-        by_role.flatten()
     }
 
     /// Runs enrichment over each unique gossip / TPU / RPC IP in parallel,

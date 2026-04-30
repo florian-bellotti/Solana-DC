@@ -26,10 +26,6 @@ impl Default for RdnsEnricher {
 
 #[async_trait]
 impl Enricher for RdnsEnricher {
-    fn name(&self) -> &'static str {
-        "rdns"
-    }
-
     async fn enrich(&self, ip: IpAddr) -> Vec<Signal> {
         match self.resolver.reverse_lookup(ip).await {
             Ok(lookup) => lookup

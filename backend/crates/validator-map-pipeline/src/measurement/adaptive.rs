@@ -47,7 +47,7 @@ impl AdaptiveResult {
 /// Speed-of-light upper bound for one-way RTT-derived distance, in km/ms.
 /// Light in fibre travels at ~⅔c. RTT covers a round-trip, so dividing by 2
 /// gives the one-way; we then multiply by speed.
-const KM_PER_MS_ONE_WAY: f64 = 100.0;
+pub const KM_PER_MS_ONE_WAY: f64 = 100.0;
 
 /// Hard cap on the narrowing radius. Without this, a pass-0 best of e.g.
 /// 60 ms × 100 × 2 safety = 12000 km radius covers the whole planet, so
@@ -67,11 +67,15 @@ pub const PRIOR_RADIUS_COUNTRY_KM: f64 = 3_000.0;
 /// same metro so the closest in-DC probe almost always responds. 100 km
 /// covers Frankfurt + Offenbach + Mainz + Wiesbaden, etc.
 pub const PRIOR_RADIUS_CITY_KM: f64 = 100.0;
-/// Credits charged per probe for a one-off ping with 3 packets. RIPE bills
-/// 2 credits per packet per probe-result; our `create_one_off_ping` requests
-/// 3 packets, so 6 credits per probe. (Confirmed against the live API:
-/// `5 probes × 3 packets = 30 cr` reported in the schedule response.)
-const PING_CREDITS_PER_PROBE: u64 = 6;
+/// RIPE Atlas packets per one-off ping. Hard-coded — RIPE charges per packet
+/// and the schedule heuristics in this module assume this exact value.
+/// Globalping is independent and configurable via `GlobalpingConfig::packets`.
+pub const RIPE_PACKETS_PER_PING: u8 = 3;
+/// Credits charged per probe for a one-off ping. RIPE bills 2 credits per
+/// packet per probe-result; with `RIPE_PACKETS_PER_PING = 3` that's 6.
+/// (Confirmed against the live API: `5 probes × 3 packets = 30 cr` reported
+/// in the schedule response.)
+pub const PING_CREDITS_PER_PROBE: u64 = 2 * RIPE_PACKETS_PER_PING as u64;
 
 /// Iteratively narrow down a target's location: start with a globally-diverse
 /// pass (or a prior-biased pass if `prior_location` is supplied), then refocus
@@ -231,7 +235,11 @@ fn build_signals(probes: &[Anchor], results: &[super::ripe_atlas::PingResult]) -
         .collect()
 }
 
-fn best_in_signals(signals: &[Signal]) -> (Option<f64>, Option<u64>, Option<f64>, Option<f64>) {
+/// Returns the lowest-RTT `ActivePingLatency` signal in the list as
+/// `(rtt_ms, probe_id, lat, lon)`. Used by both adaptive backends to pick
+/// the next pass's centre. All-`None` when no active-ping signals are
+/// present.
+pub fn best_in_signals(signals: &[Signal]) -> (Option<f64>, Option<u64>, Option<f64>, Option<f64>) {
     signals
         .iter()
         .filter_map(|s| match s {

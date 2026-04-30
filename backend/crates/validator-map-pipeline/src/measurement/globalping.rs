@@ -16,6 +16,12 @@ use validator_map_common::{Error, Result};
 use super::probes::{haversine_km, NearbyProbe};
 use crate::{http, GlobalpingConfig};
 
+/// Globalping's measurement API is much faster than RIPE Atlas — most
+/// measurements finish within a couple of seconds — so we poll roughly every
+/// second. Polling faster wouldn't help and would just waste rate-limit
+/// headroom.
+const RESULT_POLL_INTERVAL: Duration = Duration::from_secs(1);
+
 pub struct GlobalpingClient {
     client: reqwest::Client,
     base_url: String,
@@ -174,7 +180,7 @@ impl GlobalpingClient {
             if std::time::Instant::now() >= deadline {
                 return Err(Error::Measurement(format!("globalping {msm_id} timed out after {:?}", self.timeout)));
             }
-            sleep(Duration::from_secs(1)).await;
+            sleep(RESULT_POLL_INTERVAL).await;
         }
     }
 }

@@ -1,6 +1,26 @@
 import "server-only";
 
-import type { ProviderListResponse, ScanRun, StoredValidator, ValidatorListResponse } from "./types";
+import type {
+  ProviderListResponse,
+  ProviderStake,
+  ScanRun,
+  StoredValidator,
+  ValidatorListResponse,
+} from "./types";
+
+// Wire shape for fields that cross the JSON boundary as a string because their
+// u64 lamport value exceeds JS's Number.MAX_SAFE_INTEGER. Downstream we coerce
+// to number; the f64 round-trip is invisible at SOL display resolution.
+type WireValidator = Omit<StoredValidator, "stake_lamports"> & { stake_lamports: string };
+type WireProviderStake = Omit<ProviderStake, "stake_lamports"> & { stake_lamports: string };
+interface WireValidatorList {
+  total: number;
+  items: WireValidator[];
+}
+interface WireProviderList {
+  items: WireProviderStake[];
+  total_stake_lamports: string;
+}
 
 const backendUrl = process.env.BACKEND_URL ?? "http://127.0.0.1:8080";
 const revalidate = Number(process.env.BACKEND_REVALIDATE_SECONDS ?? "300");
@@ -24,33 +44,20 @@ async function fetchJson<T>(path: string, params?: Record<string, string | numbe
   return (await response.json()) as T;
 }
 
-// Backend serializes stake_lamports as a JSON string (top validators exceed
-// JS's safe-integer range). Convert at the boundary so downstream code sees a
-// number and works as before — for display purposes the f64 round-trip is
-// invisible (lamports → SOL division collapses any drift far below the
-// formatter's resolution).
-function normalizeValidator(raw: StoredValidator): StoredValidator {
-  const stake = raw.stake_lamports as unknown;
-  if (typeof stake === "string") {
-    return { ...raw, stake_lamports: Number(stake) };
-  }
-  return raw;
+function normalizeValidator(raw: WireValidator): StoredValidator {
+  return { ...raw, stake_lamports: Number(raw.stake_lamports) };
 }
 
 export async function listValidators(): Promise<ValidatorListResponse> {
-  const resp = await fetchJson<ValidatorListResponse>("/v1/validators");
-  return { ...resp, items: resp.items.map(normalizeValidator) };
+  const resp = await fetchJson<WireValidatorList>("/v1/validators");
+  return { total: resp.total, items: resp.items.map(normalizeValidator) };
 }
 
 export async function listProviders(): Promise<ProviderListResponse> {
-  const resp = await fetchJson<ProviderListResponse>("/v1/locations/providers");
-  // stake_lamports is a JSON string at the wire boundary (u64 doesn't fit in
-  // JS Number safely for total mainnet stake). Convert to Number here so
-  // downstream code works as expected — division to SOL collapses any drift.
-  const items = resp.items.map((p) => ({ ...p, stake_lamports: Number(p.stake_lamports as unknown as string) }));
+  const resp = await fetchJson<WireProviderList>("/v1/locations/providers");
   return {
-    items,
-    total_stake_lamports: Number(resp.total_stake_lamports as unknown as string),
+    items: resp.items.map((p) => ({ ...p, stake_lamports: Number(p.stake_lamports) })),
+    total_stake_lamports: Number(resp.total_stake_lamports),
   };
 }
 
@@ -66,8 +73,7 @@ export async function getValidator(pubkey: string): Promise<StoredValidator | nu
     });
     if (response.status === 404) return null;
     if (!response.ok) throw new Error(`backend /v1/validators/${pubkey} returned ${response.status}`);
-    const v = (await response.json()) as StoredValidator;
-    return normalizeValidator(v);
+    return normalizeValidator((await response.json()) as WireValidator);
   } catch (e) {
     if (e instanceof Error && e.message.includes("404")) return null;
     throw e;

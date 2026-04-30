@@ -209,6 +209,9 @@ export function ChoroplethWorldMap({ validators }: { validators: StoredValidator
         data: geojson,
         promoteId: "code",
       });
+      // Initial paint expression. The repaint effect below overrides this
+      // when `metric` or `agg` change later — so we don't take them as deps
+      // here (the source/layers are created exactly once per styleReady).
       map.addLayer(
         {
           id: FILL,
@@ -291,7 +294,12 @@ export function ChoroplethWorldMap({ validators }: { validators: StoredValidator
         popup.remove();
       });
     }
-  }, [styleReady, geojson, metric, agg.maxStakeShare, agg.maxValidators]);
+    // metric / agg.maxStakeShare / agg.maxValidators are intentionally
+    // excluded — the source/layers are created once and the repaint effect
+    // below handles paint changes. Including them would just call
+    // `setData(geojson)` redundantly on every toggle.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [styleReady, geojson]);
 
   // Re-paint when metric or maxima change.
   useEffect(() => {
@@ -327,7 +335,7 @@ function MetricToggle({ metric, onChange }: { metric: Metric; onChange: (m: Metr
   return (
     <div
       className="absolute right-3 top-3 z-10 inline-flex items-center gap-1 border p-1"
-      role="tablist"
+      role="group"
       aria-label="Choropleth metric"
       style={{
         background: "var(--bg-overlay)",
@@ -343,8 +351,7 @@ function MetricToggle({ metric, onChange }: { metric: Metric; onChange: (m: Metr
           <button
             key={m}
             type="button"
-            role="tab"
-            aria-selected={active}
+            aria-pressed={active}
             onClick={() => onChange(m)}
             className="px-3 py-1 text-[11px] font-bold uppercase tracking-[0.16em] transition"
             style={{

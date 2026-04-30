@@ -31,23 +31,19 @@ impl RdapEnricher {
 
     async fn lookup(&self, ip: IpAddr) -> Option<RdapResponse> {
         let key = ip.to_string();
-        if let Some(cached) = self.cache.get::<RdapResponse>(NAMESPACE, &key, self.cache_ttl_seconds) {
+        if let Some(cached) = self.cache.get::<RdapResponse>(NAMESPACE, &key, self.cache_ttl_seconds).await {
             return Some(cached);
         }
 
         let url = format!("{}/ip/{}", self.bootstrap_url, ip);
         let parsed: RdapResponse = http::fetch_json(&self.client, &url, "rdap").await?;
-        self.cache.set(NAMESPACE, &key, &parsed);
+        self.cache.set(NAMESPACE, &key, &parsed).await;
         Some(parsed)
     }
 }
 
 #[async_trait]
 impl Enricher for RdapEnricher {
-    fn name(&self) -> &'static str {
-        "rdap"
-    }
-
     async fn enrich(&self, ip: IpAddr) -> Vec<Signal> {
         let Some(rdap) = self.lookup(ip).await else {
             return Vec::new();
