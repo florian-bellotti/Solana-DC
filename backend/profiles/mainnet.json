@@ -9,7 +9,10 @@
         "rpc_timeout_seconds": 30
     },
     "api": {
-        "bind": "127.0.0.1:8080"
+        "bind": "127.0.0.1:8080",
+        "api_token": null,
+        "rate_limit_per_second": 0.0,
+        "rate_limit_burst": 0.0
     },
     "peeringdb": {
         "base_url": "https://www.peeringdb.com/api",

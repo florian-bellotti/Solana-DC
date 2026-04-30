@@ -88,25 +88,6 @@ async fn should_filter_when_country_param_set() {
 }
 
 #[tokio::test]
-async fn should_aggregate_countries_when_multiple_validators() {
-    // Given
-    let (db, _dir) = temp_db().await;
-    let repo = ValidatorRepo::new(&db);
-    repo.upsert(&resolution("A", 1, Some("US"), None)).await.unwrap();
-    repo.upsert(&resolution("B", 2, Some("US"), None)).await.unwrap();
-    repo.upsert(&resolution("C", 3, Some("DE"), None)).await.unwrap();
-
-    // When
-    let countries = repo.countries().await.unwrap();
-
-    // Then — sorted by count desc
-    assert_eq!(countries.len(), 2);
-    assert_eq!(countries[0].country, "US");
-    assert_eq!(countries[0].count, 2);
-    assert_eq!(countries[1].country, "DE");
-}
-
-#[tokio::test]
 async fn should_evict_when_delete_stale_since_called() {
     // Given — two validators upserted at different times
     let (db, _dir) = temp_db().await;

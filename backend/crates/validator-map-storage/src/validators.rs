@@ -175,33 +175,6 @@ impl<'a> ValidatorRepo<'a> {
         Ok(out)
     }
 
-    /// Distinct countries with the count of validators in each. Sorted by count desc.
-    /// Uses the JSON1 extension to read `country` straight out of `location_json`.
-    pub async fn countries(&self) -> Result<Vec<CountryCount>> {
-        let rows = sqlx::query(
-            r#"
-            SELECT json_extract(location_json, '$.country') AS country, COUNT(*) AS c
-            FROM validators
-            WHERE json_extract(location_json, '$.country') IS NOT NULL
-              AND json_extract(location_json, '$.country') <> ''
-            GROUP BY country
-            ORDER BY c DESC
-            "#,
-        )
-        .fetch_all(self.db.pool())
-        .await
-        .map_err(|e| Error::Storage(format!("countries: {e}")))?;
-
-        Ok(rows
-            .into_iter()
-            .filter_map(|r| {
-                let country: Option<String> = r.try_get("country").ok();
-                let count: i64 = r.try_get("c").ok()?;
-                country.map(|c| CountryCount { country: c, count })
-            })
-            .collect())
-    }
-
     /// Removes any validator not touched since `cutoff` plus any row with a
     /// zero stake. Called after each scan completes to evict nodes that no
     /// longer belong in the active set.
@@ -250,12 +223,6 @@ impl ValidatorListQuery {
             ..Default::default()
         }
     }
-}
-
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
-pub struct CountryCount {
-    pub country: String,
-    pub count: i64,
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]

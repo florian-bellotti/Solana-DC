@@ -1,3 +1,4 @@
+use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::str::FromStr;
 use std::sync::Arc;
@@ -6,14 +7,19 @@ use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
-use axum::{Json, Router};
+use axum::{middleware, Json, Router};
 use clap::Parser;
 use serde::{Deserialize, Serialize};
 use tower_http::trace::TraceLayer;
 use tracing_subscriber::EnvFilter;
 use validator_map_common::{ConfidenceTier, ScanRun};
-use validator_map_pipeline::Configuration;
-use validator_map_storage::{CountryCount, Database, ProviderStake, ScanRunRepo, StoredValidator, ValidatorListQuery, ValidatorRepo};
+use validator_map_pipeline::{ApiConfig, Configuration};
+use validator_map_storage::{Database, ProviderStake, ScanRunRepo, StoredValidator, ValidatorListQuery, ValidatorRepo};
+
+mod auth;
+mod rate_limit;
+
+use rate_limit::RateLimiter;
 
 #[derive(Parser, Debug)]
 #[command(name = "validator-map-api", about = "Internal HTTP API consumed by the Next.js server")]
@@ -34,31 +40,80 @@ async fn main() -> anyhow::Result<()> {
         .init();
 
     let cli = Cli::parse();
-    let config = Configuration::load(&cli.profile)?;
+    let mut config = Configuration::load(&cli.profile)?;
+
+    // The bearer token must never be checked into git, so an env var override
+    // is the only sanctioned way to wire it in production. Profile values are
+    // accepted for local experimentation but the env wins when both are set.
+    if let Ok(token) = std::env::var("APP_API_TOKEN") {
+        let trimmed = token.trim();
+        if !trimmed.is_empty() {
+            config.api.api_token = Some(trimmed.to_owned());
+        }
+    }
+    // Rate-limit knobs accept env-var overrides so the docker-compose deployment
+    // can tune them without rebuilding the image / editing the profile JSON.
+    if let Ok(v) = std::env::var("APP_RATE_LIMIT_PER_SECOND").map(|s| s.parse::<f64>()) {
+        match v {
+            Ok(rps) if rps >= 0.0 => config.api.rate_limit_per_second = rps,
+            Ok(_) => anyhow::bail!("APP_RATE_LIMIT_PER_SECOND must be non-negative"),
+            Err(e) => anyhow::bail!("APP_RATE_LIMIT_PER_SECOND parse error: {e}"),
+        }
+    }
+    if let Ok(v) = std::env::var("APP_RATE_LIMIT_BURST").map(|s| s.parse::<f64>()) {
+        match v {
+            Ok(burst) if burst >= 0.0 => config.api.rate_limit_burst = burst,
+            Ok(_) => anyhow::bail!("APP_RATE_LIMIT_BURST must be non-negative"),
+            Err(e) => anyhow::bail!("APP_RATE_LIMIT_BURST parse error: {e}"),
+        }
+    }
 
     let db = Database::connect(&config.database_url).await?;
     db.migrate().await?;
 
     let bind = config.api.bind.clone();
-    let app = build_app(db);
+    let app = build_app(db, &config.api);
 
     let listener = tokio::net::TcpListener::bind(&bind).await?;
-    tracing::info!(%bind, "api listening");
-    axum::serve(listener, app).with_graceful_shutdown(shutdown_signal()).await?;
+    tracing::info!(
+        %bind,
+        auth = config.api.api_token.is_some(),
+        rate_limit_rps = config.api.rate_limit_per_second,
+        "api listening",
+    );
+    axum::serve(listener, app.into_make_service_with_connect_info::<SocketAddr>())
+        .with_graceful_shutdown(shutdown_signal())
+        .await?;
     Ok(())
 }
 
-fn build_app(db: Database) -> Router {
+fn build_app(db: Database, api: &ApiConfig) -> Router {
     let state = AppState { db };
-    Router::new()
+    let mut app = Router::new()
         .route("/v1/health", get(health))
         .route("/v1/validators", get(list_validators))
         .route("/v1/validators/:pubkey", get(get_validator))
         .route("/v1/scans/latest", get(latest_scan))
-        .route("/v1/locations/countries", get(list_countries))
         .route("/v1/locations/providers", get(list_providers))
-        .with_state(Arc::new(state))
-        .layer(TraceLayer::new_for_http())
+        .with_state(Arc::new(state));
+
+    // Bearer-token gate. The middleware lets `/v1/health` through so a
+    // liveness probe doesn't need a credential.
+    if let Some(token) = api.api_token.as_deref().filter(|s| !s.is_empty()) {
+        let token = Arc::new(token.to_owned());
+        app = app.layer(middleware::from_fn_with_state(token, auth::bearer_auth_middleware));
+    }
+
+    // Per-IP rate limiter. `0.0` means disabled; production sets a positive
+    // rate via the profile or env. Layered after auth so 401s aren't counted
+    // against legitimate clients' buckets.
+    if api.rate_limit_per_second > 0.0 {
+        let burst = api.rate_limit_burst.max(1.0);
+        let limiter = Arc::new(RateLimiter::new(api.rate_limit_per_second, burst));
+        app = app.layer(middleware::from_fn_with_state(limiter, rate_limit::rate_limit_middleware));
+    }
+
+    app.layer(TraceLayer::new_for_http())
 }
 
 async fn shutdown_signal() {
@@ -101,11 +156,6 @@ struct ValidatorListResponse {
 }
 
 #[derive(Debug, Serialize)]
-struct CountryListResponse {
-    items: Vec<CountryCount>,
-}
-
-#[derive(Debug, Serialize)]
 struct ProviderListResponse {
     items: Vec<ProviderStake>,
     /// Total staked lamports across all (delinquent=0) validators with a
@@ -137,12 +187,6 @@ async fn list_validators(State(state): State<Arc<AppState>>, Query(params): Quer
     let items = repo.list(&query).await.map_err(ApiError::from_internal)?;
     let total = repo.count(&query).await.map_err(ApiError::from_internal)?;
     Ok(Json(ValidatorListResponse { total, items }))
-}
-
-async fn list_countries(State(state): State<Arc<AppState>>) -> Result<Json<CountryListResponse>, ApiError> {
-    let repo = ValidatorRepo::new(&state.db);
-    let items = repo.countries().await.map_err(ApiError::from_internal)?;
-    Ok(Json(CountryListResponse { items }))
 }
 
 async fn list_providers(State(state): State<Arc<AppState>>) -> Result<Json<ProviderListResponse>, ApiError> {
@@ -203,13 +247,26 @@ mod tests {
 
     use super::*;
 
+    fn test_api_config() -> ApiConfig {
+        ApiConfig {
+            bind: "127.0.0.1:0".into(),
+            api_token: None,
+            rate_limit_per_second: 0.0,
+            rate_limit_burst: 0.0,
+        }
+    }
+
     async fn temp_app() -> (Router, Database, tempfile::TempDir) {
+        temp_app_with(test_api_config()).await
+    }
+
+    async fn temp_app_with(api: ApiConfig) -> (Router, Database, tempfile::TempDir) {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("api-test.sqlite");
         let url = format!("sqlite:{}?mode=rwc", path.display());
         let db = Database::connect(&url).await.unwrap();
         db.migrate().await.unwrap();
-        let app = build_app(db.clone());
+        let app = build_app(db.clone(), &api);
         (app, db, dir)
     }
 
@@ -361,21 +418,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn should_aggregate_countries_when_listed() {
-        let (app, db, _dir) = temp_app().await;
-        let repo = ValidatorRepo::new(&db);
-        repo.upsert(&resolution("A", 1, Some("US"), None, ConfidenceTier::Country)).await.unwrap();
-        repo.upsert(&resolution("B", 1, Some("US"), None, ConfidenceTier::Country)).await.unwrap();
-        repo.upsert(&resolution("C", 1, Some("DE"), None, ConfidenceTier::Country)).await.unwrap();
-
-        let resp = app.oneshot(Request::builder().uri("/v1/locations/countries").body(Body::empty()).unwrap()).await.unwrap();
-        assert_eq!(resp.status(), StatusCode::OK);
-        let body = json_body(resp.into_body()).await;
-        let items = body["items"].as_array().unwrap();
-        assert_eq!(items.len(), 2);
-    }
-
-    #[tokio::test]
     async fn should_sum_provider_stake_when_listed() {
         let (app, db, _dir) = temp_app().await;
         let repo = ValidatorRepo::new(&db);
@@ -395,5 +437,61 @@ mod tests {
         let (app, _db, _dir) = temp_app().await;
         let resp = app.oneshot(Request::builder().uri("/v1/scans/latest").body(Body::empty()).unwrap()).await.unwrap();
         assert_eq!(resp.status(), StatusCode::NOT_FOUND);
+    }
+
+    #[tokio::test]
+    async fn should_reject_when_token_required_and_missing() {
+        let (app, _db, _dir) = temp_app_with(ApiConfig {
+            api_token: Some("s3cret".into()),
+            ..test_api_config()
+        })
+        .await;
+
+        let resp = app.oneshot(Request::builder().uri("/v1/validators").body(Body::empty()).unwrap()).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
+    }
+
+    #[tokio::test]
+    async fn should_reject_when_token_wrong() {
+        let (app, _db, _dir) = temp_app_with(ApiConfig {
+            api_token: Some("s3cret".into()),
+            ..test_api_config()
+        })
+        .await;
+
+        let resp = app
+            .oneshot(Request::builder().uri("/v1/validators").header("authorization", "Bearer wrong").body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
+    }
+
+    #[tokio::test]
+    async fn should_admit_when_token_correct() {
+        let (app, _db, _dir) = temp_app_with(ApiConfig {
+            api_token: Some("s3cret".into()),
+            ..test_api_config()
+        })
+        .await;
+
+        let resp = app
+            .oneshot(Request::builder().uri("/v1/validators").header("authorization", "Bearer s3cret").body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+    }
+
+    #[tokio::test]
+    async fn should_admit_health_when_token_required() {
+        // Liveness probes don't carry the token; the middleware skips
+        // `/v1/health` so monitoring stays unauthenticated.
+        let (app, _db, _dir) = temp_app_with(ApiConfig {
+            api_token: Some("s3cret".into()),
+            ..test_api_config()
+        })
+        .await;
+
+        let resp = app.oneshot(Request::builder().uri("/v1/health").body(Body::empty()).unwrap()).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
     }
 }

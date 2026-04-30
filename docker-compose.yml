@@ -30,14 +30,22 @@ services:
     command: ["validator-map-api"]
     # Public exposure: the Vercel-hosted frontend reaches this API at
     # http://72.61.93.60:8090. Host port 8090 → container port 8080 (the
-    # API binds to 0.0.0.0:8080 inside the image).
+    # API binds to 0.0.0.0:8080 inside the image). APP_API_TOKEN gates every
+    # endpoint except /v1/health; the token lives in backend/.env (gitignored).
     ports:
       - "0.0.0.0:8090:8080"
     volumes:
       - ./backend/data:/app/data
       - ./backend/cache:/app/cache
+    env_file:
+      - ./backend/.env
     environment:
       - RUST_LOG=info,validator_map=info,sqlx=warn
+      # Per-IP rate limit. 30 rps with a 60-burst is generous for a single
+      # Vercel server-component fanout but cheap to tighten by editing this
+      # file. `0.0` disables the limiter entirely.
+      - APP_RATE_LIMIT_PER_SECOND=30
+      - APP_RATE_LIMIT_BURST=60
     restart: unless-stopped
 
   # ---- Scheduled passive scan (every 6h) --------------------------------------

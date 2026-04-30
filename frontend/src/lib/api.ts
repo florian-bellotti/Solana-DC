@@ -24,6 +24,16 @@ interface WireProviderList {
 
 const backendUrl = process.env.BACKEND_URL ?? "http://127.0.0.1:8080";
 const revalidate = Number(process.env.BACKEND_REVALIDATE_SECONDS ?? "300");
+const backendToken = process.env.BACKEND_API_TOKEN?.trim() || undefined;
+
+// Bearer token is injected on every backend call when configured. The server
+// rejects (401) requests without it once `APP_API_TOKEN` is set on the API
+// side. Local dev runs without a token on either end and stays unauthenticated.
+function authHeaders(): Record<string, string> {
+  const headers: Record<string, string> = { accept: "application/json" };
+  if (backendToken) headers.authorization = `Bearer ${backendToken}`;
+  return headers;
+}
 
 async function fetchJson<T>(path: string, params?: Record<string, string | number | undefined>): Promise<T> {
   const url = new URL(path, backendUrl);
@@ -36,7 +46,7 @@ async function fetchJson<T>(path: string, params?: Record<string, string | numbe
   }
   const response = await fetch(url, {
     next: { revalidate },
-    headers: { "accept": "application/json" },
+    headers: authHeaders(),
   });
   if (!response.ok) {
     throw new Error(`backend ${path} returned ${response.status}`);
@@ -68,7 +78,7 @@ export async function getValidator(pubkey: string): Promise<StoredValidator | nu
   const url = new URL(`/v1/validators/${encodeURIComponent(pubkey)}`, backendUrl);
   const response = await fetch(url, {
     cache: "no-store",
-    headers: { "accept": "application/json" },
+    headers: authHeaders(),
   });
   if (response.status === 404) return null;
   if (!response.ok) throw new Error(`backend /v1/validators/${pubkey} returned ${response.status}`);
@@ -81,7 +91,7 @@ export async function getLatestScan(): Promise<ScanRun | null> {
   const url = new URL("/v1/scans/latest", backendUrl);
   const response = await fetch(url, {
     next: { revalidate },
-    headers: { "accept": "application/json" },
+    headers: authHeaders(),
   });
   if (response.status === 404) return null;
   if (!response.ok) throw new Error(`backend /v1/scans/latest returned ${response.status}`);
