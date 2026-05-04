@@ -247,6 +247,29 @@ export function GridModularShell({
         </section>
       )}
 
+      {/* ───── METHOD ───── */}
+      <section>
+        <SectionHeader
+          index={0}
+          label="Method"
+          sub="How locations get pinned down"
+        />
+        <Cell tone="white">
+          <p
+            className="text-sm leading-relaxed"
+            style={{ color: "var(--fg)" }}
+          >
+            We pull the full validator list from on-chain data and aggregate
+            every signal we can find on each one: reverse DNS, IP ownership,
+            registry geolocation, datacenter rosters. To nail down the exact
+            location, we send latency probes from anchors around the world. A
+            round-trip under 3 ms means the server sits in the same metro as
+            the probe, so we keep narrowing in pass by pass until we hit it.
+            Every result is tagged with how confident we are.
+          </p>
+        </Cell>
+      </section>
+
       {/* ───── MAP ───── */}
       <section>
         <SectionHeader
