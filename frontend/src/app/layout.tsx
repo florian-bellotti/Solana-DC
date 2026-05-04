@@ -27,18 +27,18 @@ const description =
 
 export const metadata: Metadata = {
   metadataBase: new URL(siteUrl),
-  title: "validator-map",
+  title: "Solana DC",
   description,
   openGraph: {
     type: "website",
-    siteName: "validator-map",
-    title: "validator-map — Find your spot next to the stake",
+    siteName: "Solana DC",
+    title: "Solana DC: Find your spot next to the stake",
     description,
     url: "/",
   },
   twitter: {
     card: "summary_large_image",
-    title: "validator-map — Find your spot next to the stake",
+    title: "Solana DC: Find your spot next to the stake",
     description,
   },
 };

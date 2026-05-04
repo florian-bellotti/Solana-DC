@@ -1,6 +1,6 @@
 import { ImageResponse } from "next/og";
 
-export const alt = "validator-map — Find your spot next to the stake";
+export const alt = "Solana DC: Find your spot next to the stake";
 export const size = { width: 1200, height: 630 };
 export const contentType = "image/png";
 
@@ -29,7 +29,7 @@ export default function OpengraphImage() {
             textTransform: "uppercase",
           }}
         >
-          validator-map
+          Solana DC
         </div>
 
         <div

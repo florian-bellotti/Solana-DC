@@ -465,7 +465,7 @@ export function GridModularShell({
         className="mt-4 flex flex-wrap items-baseline justify-between gap-3 px-1 text-[10px] font-bold uppercase tracking-[0.2em]"
         style={{ color: "var(--fg-muted)" }}
       >
-        <span>validator-map</span>
+        <span>Solana DC</span>
         <span>1 ms ≈ 200 km of fiber, one-way</span>
         <span>scanned {date}</span>
       </footer>
