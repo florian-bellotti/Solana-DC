@@ -11,6 +11,11 @@ use crate::Error;
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Validator {
     pub pubkey: String,
+    /// Operator-published display name. Sourced from Stakewiz at scan time;
+    /// `None` when the validator has not registered one (small operators
+    /// frequently haven't).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
     /// Lamports serialize as JSON strings — top mainnet validators (~10^16
     /// lamports) exceed JS's safe-integer range and would otherwise drift in
     /// the Next.js consumer.

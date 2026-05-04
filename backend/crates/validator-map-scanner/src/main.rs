@@ -308,16 +308,25 @@ async fn run_one_scan(pipeline: &Arc<Pipeline>, database: &Database) -> Result<(
     let total = validators.len();
     tracing::info!(scan_id, total, "fetched validator set");
 
+    // Stakewiz publishes operator-set display names. The fetch is best-effort
+    // — a Stakewiz outage drops names but never blocks the scan, since the
+    // UI falls back to the truncated pubkey when name is missing.
+    let names = pipeline.stakewiz.fetch_names().await.unwrap_or_default();
+    tracing::info!(scan_id, named = names.len(), "stakewiz names fetched");
+    let names = Arc::new(names);
+
     let counters = Arc::new(ScanCountersAtomic::default());
     let concurrency = pipeline.config.scanner.concurrency.max(1);
 
     stream::iter(validators)
-        .for_each_concurrent(concurrency, |validator| {
+        .for_each_concurrent(concurrency, |mut validator| {
             let pipeline = Arc::clone(pipeline);
             let database = database.clone();
             let counters = Arc::clone(&counters);
+            let names = Arc::clone(&names);
             async move {
                 let repo = ValidatorRepo::new(&database);
+                validator.name = names.get(&validator.pubkey).cloned();
 
                 // Preserve active-ping signals from the prior record when
                 // the TPU IP is unchanged. Without this every regular scan
@@ -815,6 +824,7 @@ fn tpu_ip_matches(existing: &StoredValidator, current: &Validator) -> bool {
 fn stored_to_validator(v: &StoredValidator) -> Validator {
     Validator {
         pubkey: v.pubkey.clone(),
+        name: v.name.clone(),
         stake_lamports: v.stake_lamports,
         delinquent: v.delinquent,
         gossip: v.gossip_ip.as_deref().and_then(|s| s.parse().ok()),
@@ -842,6 +852,7 @@ mod tests {
     ) -> StoredValidator {
         StoredValidator {
             pubkey: pubkey.into(),
+            name: None,
             stake_lamports: 1_000,
             delinquent: false,
             gossip_ip: gossip.map(Into::into),
@@ -1071,6 +1082,7 @@ mod tests {
             Resolution {
                 validator: Validator {
                     pubkey: pubkey.into(),
+                    name: None,
                     stake_lamports: 1_000_000,
                     delinquent: false,
                     gossip: Some("1.2.3.4".parse().unwrap()),

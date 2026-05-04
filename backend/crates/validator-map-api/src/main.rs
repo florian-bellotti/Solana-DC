@@ -251,6 +251,7 @@ mod tests {
         Resolution {
             validator: Validator {
                 pubkey: pubkey.into(),
+                name: None,
                 stake_lamports: stake,
                 delinquent: false,
                 gossip: Some("1.2.3.4".parse::<IpAddr>().unwrap()),

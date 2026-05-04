@@ -32,12 +32,13 @@ impl<'a> ValidatorRepo<'a> {
         sqlx::query(
             r#"
             INSERT INTO validators (
-                pubkey, stake_lamports, delinquent, gossip_ip, tpu_ip, rpc_ip, version,
+                pubkey, name, stake_lamports, delinquent, gossip_ip, tpu_ip, rpc_ip, version,
                 location_json, confidence_score, confidence_tier, signals_json,
                 last_scanned_at, last_seen_at
             )
-            VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?12)
+            VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?13)
             ON CONFLICT(pubkey) DO UPDATE SET
+                name             = excluded.name,
                 stake_lamports   = excluded.stake_lamports,
                 delinquent       = excluded.delinquent,
                 gossip_ip        = excluded.gossip_ip,
@@ -53,6 +54,7 @@ impl<'a> ValidatorRepo<'a> {
             "#,
         )
         .bind(&v.pubkey)
+        .bind(&v.name)
         .bind(stake)
         .bind(delinquent)
         .bind(gossip)
@@ -77,7 +79,7 @@ impl<'a> ValidatorRepo<'a> {
     /// efficiently in SQL because signals are an array of mixed JSON shapes.
     pub async fn list_with_signals(&self, query: &ValidatorListQuery) -> Result<Vec<StoredValidator>> {
         let mut sql = String::from(
-            "SELECT pubkey, stake_lamports, delinquent, gossip_ip, tpu_ip, rpc_ip, version,\
+            "SELECT pubkey, name, stake_lamports, delinquent, gossip_ip, tpu_ip, rpc_ip, version,\
              location_json, confidence_score, confidence_tier, signals_json,\
              last_scanned_at, last_seen_at FROM validators WHERE 1=1",
         );
@@ -96,7 +98,7 @@ impl<'a> ValidatorRepo<'a> {
     /// trail can be heavy and is only useful for the single-validator endpoint.
     pub async fn list(&self, query: &ValidatorListQuery) -> Result<Vec<StoredValidator>> {
         let mut sql = String::from(
-            "SELECT pubkey, stake_lamports, delinquent, gossip_ip, tpu_ip, rpc_ip, version,\
+            "SELECT pubkey, name, stake_lamports, delinquent, gossip_ip, tpu_ip, rpc_ip, version,\
              location_json, confidence_score, confidence_tier, NULL AS signals_json,\
              last_scanned_at, last_seen_at FROM validators WHERE 1=1",
         );
@@ -190,7 +192,7 @@ impl<'a> ValidatorRepo<'a> {
     pub async fn by_pubkey(&self, pubkey: &str) -> Result<Option<StoredValidator>> {
         let row = sqlx::query(
             r#"
-            SELECT pubkey, stake_lamports, delinquent, gossip_ip, tpu_ip, rpc_ip, version,
+            SELECT pubkey, name, stake_lamports, delinquent, gossip_ip, tpu_ip, rpc_ip, version,
                    location_json, confidence_score, confidence_tier, signals_json,
                    last_scanned_at, last_seen_at
             FROM validators WHERE pubkey = ?1
@@ -271,6 +273,10 @@ fn bind_where<'q>(
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct StoredValidator {
     pub pubkey: String,
+    /// Operator-published display name (Stakewiz). Absent when the operator
+    /// hasn't registered one — UI falls back to a truncated pubkey.
+    #[serde(default)]
+    pub name: Option<String>,
     #[serde(with = "validator_map_common::serde_helpers::u64_as_string")]
     pub stake_lamports: u64,
     pub delinquent: bool,
@@ -288,6 +294,7 @@ pub struct StoredValidator {
 impl StoredValidator {
     fn from_row(row: sqlx::sqlite::SqliteRow) -> Result<Self> {
         let pubkey: String = row.try_get("pubkey").map_err(map_err)?;
+        let name: Option<String> = row.try_get("name").map_err(map_err)?;
         let stake_lamports: i64 = row.try_get("stake_lamports").map_err(map_err)?;
         let delinquent: i64 = row.try_get("delinquent").map_err(map_err)?;
         let gossip_ip: Option<String> = row.try_get("gossip_ip").map_err(map_err)?;
@@ -324,6 +331,7 @@ impl StoredValidator {
 
         Ok(Self {
             pubkey,
+            name,
             stake_lamports: stake_lamports as u64,
             delinquent: delinquent != 0,
             gossip_ip,

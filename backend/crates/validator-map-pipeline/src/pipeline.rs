@@ -3,12 +3,13 @@ use validator_map_common::{Resolution, Result, Signal, Validator};
 
 use crate::enrichment::Enrichers;
 use crate::resolver::Resolver;
-use crate::source::SolanaRpcSource;
+use crate::source::{SolanaRpcSource, StakewizClient};
 use crate::Configuration;
 
 pub struct Pipeline {
     pub config: Configuration,
     pub source: SolanaRpcSource,
+    pub stakewiz: StakewizClient,
     pub enrichers: Enrichers,
     pub resolver: Resolver,
 }
@@ -16,11 +17,13 @@ pub struct Pipeline {
 impl Pipeline {
     pub async fn load(config: Configuration) -> Result<Self> {
         let source = SolanaRpcSource::new(config.rpc_url.clone(), config.scanner.rpc_timeout_seconds)?;
+        let stakewiz = StakewizClient::new(config.scanner.rpc_timeout_seconds)?;
         let enrichers = Enrichers::load(&config).await?;
         let resolver = Resolver::new();
         Ok(Self {
             config,
             source,
+            stakewiz,
             enrichers,
             resolver,
         })

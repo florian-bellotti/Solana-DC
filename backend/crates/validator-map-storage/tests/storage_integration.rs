@@ -15,6 +15,7 @@ fn resolution(pubkey: &str, stake_lamports: u64, country: Option<&str>, city: Op
     Resolution {
         validator: Validator {
             pubkey: pubkey.into(),
+            name: None,
             stake_lamports,
             delinquent: false,
             gossip: Some("1.2.3.4".parse().unwrap()),

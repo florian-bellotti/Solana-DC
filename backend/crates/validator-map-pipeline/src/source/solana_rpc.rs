@@ -44,6 +44,7 @@ impl SolanaRpcSource {
                 }
                 Some(Validator {
                     pubkey: n.pubkey,
+                    name: None,
                     stake_lamports: stake,
                     delinquent,
                     gossip: n.gossip.as_deref().and_then(parse_host_only),
