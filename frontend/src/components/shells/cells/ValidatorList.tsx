@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useWindowVirtualizer } from "@tanstack/react-virtual";
 
 import type { StoredValidator } from "@/lib/types";
@@ -32,6 +32,22 @@ export function ValidatorList({
 }) {
   const parentRef = useRef<HTMLDivElement>(null);
   const [scrollMargin, setScrollMargin] = useState(0);
+  const [query, setQuery] = useState("");
+
+  // Free-text filter on name + pubkey. Case-insensitive, substring match —
+  // covers "fig" → "Figment" and "Fd7" → the matching pubkey prefix without
+  // building a separate index. Rank below is preserved against the original
+  // stake-sorted list so users can see "this is validator #3".
+  const visible = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    if (!q) return validators.map((v, i) => ({ v, rank: i + 1 }));
+    return validators
+      .map((v, i) => ({ v, rank: i + 1 }))
+      .filter(({ v }) =>
+        (v.name?.toLowerCase().includes(q) ?? false) ||
+        v.pubkey.toLowerCase().includes(q),
+      );
+  }, [validators, query]);
 
   // The window virtualizer needs to know how far down the page the list
   // starts so it can translate window scroll → row offsets. Re-measure on
@@ -48,7 +64,7 @@ export function ValidatorList({
   }, []);
 
   const virtualizer = useWindowVirtualizer({
-    count: validators.length,
+    count: visible.length,
     estimateSize: () => ROW_HEIGHT_ESTIMATE,
     overscan: OVERSCAN,
     scrollMargin,
@@ -56,32 +72,55 @@ export function ValidatorList({
 
   return (
     <Cell tone="white" pad={false}>
+      <div
+        className="border-b px-4 py-2 sm:px-5"
+        style={{ borderColor: "var(--border)" }}
+      >
+        <input
+          type="search"
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+          placeholder="Search by name or pubkey…"
+          aria-label="Filter validators"
+          className="w-full bg-transparent text-sm outline-none placeholder:text-[color:var(--fg-subtle)]"
+          style={{ color: "var(--fg)", fontFamily: "var(--font-mono)" }}
+        />
+      </div>
       <div ref={parentRef}>
-        <ul
-          className="relative w-full"
-          style={{ height: virtualizer.getTotalSize() }}
-        >
-          {virtualizer.getVirtualItems().map((vi) => {
-            const v = validators[vi.index];
-            return (
-              <li
-                key={v.pubkey}
-                ref={virtualizer.measureElement}
-                data-index={vi.index}
-                className="absolute inset-x-0"
-                style={{ transform: `translateY(${vi.start - scrollMargin}px)` }}
-              >
-                <ValidatorRowItem
-                  rank={vi.index + 1}
-                  validator={v}
-                  totalSol={totalSol}
-                  isSelected={selectedPubkey === v.pubkey}
-                  onPick={() => onSelect(v)}
-                />
-              </li>
-            );
-          })}
-        </ul>
+        {visible.length === 0 ? (
+          <div
+            className="px-4 py-6 text-sm sm:px-5"
+            style={{ color: "var(--fg-muted)" }}
+          >
+            No validators match “{query}”.
+          </div>
+        ) : (
+          <ul
+            className="relative w-full"
+            style={{ height: virtualizer.getTotalSize() }}
+          >
+            {virtualizer.getVirtualItems().map((vi) => {
+              const { v, rank } = visible[vi.index];
+              return (
+                <li
+                  key={v.pubkey}
+                  ref={virtualizer.measureElement}
+                  data-index={vi.index}
+                  className="absolute inset-x-0"
+                  style={{ transform: `translateY(${vi.start - scrollMargin}px)` }}
+                >
+                  <ValidatorRowItem
+                    rank={rank}
+                    validator={v}
+                    totalSol={totalSol}
+                    isSelected={selectedPubkey === v.pubkey}
+                    onPick={() => onSelect(v)}
+                  />
+                </li>
+              );
+            })}
+          </ul>
+        )}
       </div>
     </Cell>
   );

@@ -272,8 +272,17 @@ export function ValidatorDetail({ validator, onClose, totalSol, candidate }: Pro
               Validator
             </span>
             <h2 className="vm-display text-xl" style={{ color: "var(--fg)" }}>
-              {shortPubkey(v.pubkey)}
+              {v.name?.trim() || shortPubkey(v.pubkey)}
             </h2>
+            {v.name?.trim() && (
+              <span
+                className="text-xs"
+                style={{ color: "var(--fg-muted)", fontFamily: "var(--font-mono)" }}
+                title={v.pubkey}
+              >
+                {shortPubkey(v.pubkey)}
+              </span>
+            )}
             <button
               type="button"
               onClick={() => copy(v.pubkey)}

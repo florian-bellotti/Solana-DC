@@ -59,6 +59,9 @@ export interface Confidence {
 
 export interface StoredValidator {
   pubkey: string;
+  /// Operator-published display name (Stakewiz). `null` when the operator
+  /// hasn't registered one — UI falls back to a truncated pubkey.
+  name: string | null;
   stake_lamports: number;
   delinquent: boolean;
   gossip_ip: string | null;

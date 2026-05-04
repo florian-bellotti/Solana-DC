@@ -21,6 +21,10 @@ export function ValidatorRow({
   const place = formatPlace(validator.location);
   const swatch = SWATCHES[(rank - 1) % SWATCHES.length];
   const shortPK = `${validator.pubkey.slice(0, 6)}…${validator.pubkey.slice(-4)}`;
+  // Stakewiz name when registered; truncated pubkey otherwise. Most
+  // top-stake operators publish a name; long-tail unstaked / private
+  // validators commonly don't.
+  const primaryLabel = validator.name?.trim() || shortPK;
 
   // Renders just the `<button>` — the consumer (ValidatorList for the
   // virtualised case, or any future plain `<ul>`) wraps in the appropriate
@@ -52,15 +56,17 @@ export function ValidatorRow({
         <span
           className="vm-display truncate text-sm font-bold"
           style={{ color: "var(--fg)", letterSpacing: "-0.015em" }}
+          title={validator.name ? `${validator.name} · ${validator.pubkey}` : validator.pubkey}
         >
-          {place}
+          {primaryLabel}
         </span>
         <span
           className="truncate text-[10px] font-bold uppercase tracking-[0.18em]"
           style={{ color: "var(--fg-subtle)", fontFamily: "var(--font-mono)" }}
         >
           <span className="sm:hidden">{shortPK} · </span>
-          {validator.confidence.tier}
+          {place}
+          {` · ${validator.confidence.tier}`}
           {validator.location.asn ? ` · AS${validator.location.asn.number}` : ""}
           {validator.delinquent ? " · delinquent" : ""}
         </span>
