@@ -40,6 +40,11 @@ function parseView(raw: string | string[] | undefined): DashboardView {
   return v === "decentralization" ? "decentralization" : "latency";
 }
 
+function parseValidatorPubkey(raw: string | string[] | undefined): string | null {
+  const v = Array.isArray(raw) ? raw[0] : raw;
+  return v && v.length > 0 ? v : null;
+}
+
 export default async function Home({
   searchParams,
 }: {
@@ -48,6 +53,7 @@ export default async function Home({
   const { items, total, providers, totalProviderStakeLamports, latestScan, backendError } = await loadPageData();
   const params = await searchParams;
   const view = parseView(params.view);
+  const initialValidatorPubkey = parseValidatorPubkey(params.validator);
 
   return (
     <DesignShell
@@ -58,6 +64,7 @@ export default async function Home({
       latestScan={latestScan}
       backendError={backendError}
       view={view}
+      initialValidatorPubkey={initialValidatorPubkey}
     />
   );
 }
