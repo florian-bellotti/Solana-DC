@@ -4,7 +4,7 @@ import { useMemo } from "react";
 
 import { ChoroplethWorldMap } from "../ChoroplethWorldMap";
 import { ClusterWorldMap } from "../ClusterWorldMap";
-import { formatNumber, formatPct, formatSolShort } from "@/lib/stats";
+import { formatNumber, formatPct, formatSolShort, SOL_TOTAL_SUPPLY } from "@/lib/stats";
 import { countryName } from "@/lib/geo";
 
 import { BandCell } from "./cells/BandCell";
@@ -13,6 +13,7 @@ import { ClientDiversity } from "./cells/ClientDiversity";
 import { ConcentrationThresholds } from "./cells/ConcentrationThresholds";
 import { ContinentCell } from "./cells/ContinentCell";
 import { DatacenterCell } from "./cells/DatacenterCell";
+import { DatacenterTable } from "./cells/DatacenterTable";
 import { DotPattern, RingChart } from "./cells/Decorations";
 import { HeroHeadline } from "./cells/HeroHeadline";
 import { NearestRow } from "./cells/NearestRow";
@@ -41,7 +42,7 @@ export function GridModularShell({
   selectedPubkey,
   view,
 }: ShellProps) {
-  const topDC = stats.topDatacenters.slice(0, 9);
+  const topDC = stats.topDatacenters.slice(0, 12);
   const topProviders = providers.slice(0, 6);
   const { cumulativeAt, topCum } = useMemo(() => {
     const acc: number[] = [];
@@ -119,7 +120,8 @@ export function GridModularShell({
                 {formatSolShort(stats.totalSol)}
               </span>
               <div className="mt-1 text-xs font-semibold" style={{ color: "var(--accent-fg)" }}>
-                across {formatNumber(stats.total)} validators
+                across {formatNumber(stats.total)} validators ·{" "}
+                {formatPct(stats.totalSol / SOL_TOTAL_SUPPLY, 1)} of supply
               </div>
             </div>
           </div>
@@ -389,7 +391,10 @@ export function GridModularShell({
         </>
       ) : (
         <>
-          {/* ───── TOP FACILITIES ───── */}
+          {/* ───── TOP FACILITIES ─────
+              Top 3 stay as colored hero cards (the visual anchor); ranks
+              4+ flow into a compact monochrome table — too many color
+              boxes flatten the hierarchy. */}
           <section>
             <SectionHeader
               index={analysis ? 3 : 2}
@@ -397,17 +402,13 @@ export function GridModularShell({
               sub={`${topDC.length} datacenters concentrate ${formatPct(topCum)} of stake`}
             />
             <div className="grid grid-cols-12 gap-4">
-              {topDC.map((dc, idx) => {
+              {topDC.slice(0, 3).map((dc, idx) => {
                 const span =
                   idx === 0
                     ? "col-span-12 md:col-span-7"
                     : idx === 1
                     ? "col-span-12 md:col-span-5"
-                    : idx === 2
-                    ? "col-span-12 md:col-span-4"
-                    : idx < 5
-                    ? "col-span-12 md:col-span-4"
-                    : "col-span-6 md:col-span-3";
+                    : "col-span-12 md:col-span-12";
                 const swatch = SWATCHES[idx % SWATCHES.length];
                 return (
                   <DatacenterCell
@@ -429,6 +430,23 @@ export function GridModularShell({
                 );
               })}
             </div>
+            {topDC.length > 3 ? (
+              <div className="mt-4">
+                <DatacenterTable
+                  rows={topDC.slice(3)}
+                  startRank={4}
+                  cumulative={cumulativeAt.slice(3)}
+                  onPick={(dc) => {
+                    if (dc.latitude != null && dc.longitude != null) {
+                      onCandidateChange({ lat: dc.latitude, lon: dc.longitude });
+                      if (typeof window !== "undefined") {
+                        window.scrollTo({ top: 0, behavior: "smooth" });
+                      }
+                    }
+                  }}
+                />
+              </div>
+            ) : null}
           </section>
 
           {topProviders.length > 0 && totalProviderStakeLamports > 0 ? (
@@ -462,12 +480,39 @@ export function GridModularShell({
       )}
 
       <footer
-        className="mt-4 flex flex-wrap items-baseline justify-between gap-3 px-1 text-[10px] font-bold uppercase tracking-[0.2em]"
+        className="mt-4 flex flex-col gap-3 px-1 text-[10px] font-bold uppercase tracking-[0.2em] sm:flex-row sm:flex-wrap sm:items-baseline sm:justify-between"
         style={{ color: "var(--fg-muted)" }}
       >
-        <span>Solana DC</span>
+        <span className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
+          <span>Solana DC</span>
+          <span style={{ color: "var(--fg-subtle)" }}>·</span>
+          <span>
+            built by{" "}
+            <a
+              href="https://x.com/avnu_fi"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="underline-offset-4 transition hover:underline"
+              style={{ color: "var(--fg)" }}
+            >
+              avnu
+            </a>
+          </span>
+        </span>
         <span>1 ms ≈ 200 km of fiber, one-way</span>
-        <span>scanned {date}</span>
+        <span className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
+          <a
+            href="https://stakewiz.com/validator/avnu2RYyQbLL4LQnwi7ismwDNaegnXeUEzvZb2FUptF"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="underline-offset-4 transition hover:underline"
+            style={{ color: "var(--accent-2)" }}
+          >
+            ★ Stake with avnu to support this
+          </a>
+          <span style={{ color: "var(--fg-subtle)" }}>·</span>
+          <span>scanned {date}</span>
+        </span>
       </footer>
     </main>
   );

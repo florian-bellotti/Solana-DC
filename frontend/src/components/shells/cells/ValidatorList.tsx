@@ -1,23 +1,13 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
-import { useWindowVirtualizer } from "@tanstack/react-virtual";
+import { useMemo, useState } from "react";
 
 import type { StoredValidator } from "@/lib/types";
 
 import { Cell } from "./Cell";
 import { ValidatorRow } from "./ValidatorRow";
 
-// All-validators panel. Mainnet ships ~750 entries; rendering them inline
-// (~48 000 px page height, ~770 buttons in DOM) made every interaction
-// downstream pay the cost. A window-scoped virtualizer keeps the DOM ≤ 30
-// rows while letting the list flow with the page, so users don't miss it
-// behind a hidden inner scrollbar. Row height is the resolved height of
-// `ValidatorRow` on `sm:` (60 px); the mobile breakpoint shifts to a
-// stacked layout that can grow taller, but @tanstack/react-virtual
-// measures + adapts on mount, so the estimate only matters for first paint.
-const ROW_HEIGHT_ESTIMATE = 60;
-const OVERSCAN = 8;
+const PAGE_SIZE = 25;
 
 export function ValidatorList({
   validators,
@@ -30,14 +20,9 @@ export function ValidatorList({
   selectedPubkey: string | null;
   onSelect: (validator: StoredValidator) => void;
 }) {
-  const parentRef = useRef<HTMLDivElement>(null);
-  const [scrollMargin, setScrollMargin] = useState(0);
   const [query, setQuery] = useState("");
+  const [page, setPage] = useState(0);
 
-  // Free-text filter on name + pubkey. Case-insensitive, substring match —
-  // covers "fig" → "Figment" and "Fd7" → the matching pubkey prefix without
-  // building a separate index. Rank below is preserved against the original
-  // stake-sorted list so users can see "this is validator #3".
   const visible = useMemo(() => {
     const q = query.trim().toLowerCase();
     if (!q) return validators.map((v, i) => ({ v, rank: i + 1 }));
@@ -49,26 +34,12 @@ export function ValidatorList({
       );
   }, [validators, query]);
 
-  // The window virtualizer needs to know how far down the page the list
-  // starts so it can translate window scroll → row offsets. Re-measure on
-  // resize because surrounding Bento cells reflow at every breakpoint.
-  useEffect(() => {
-    const measure = () => {
-      const node = parentRef.current;
-      if (!node) return;
-      setScrollMargin(node.getBoundingClientRect().top + window.scrollY);
-    };
-    measure();
-    window.addEventListener("resize", measure);
-    return () => window.removeEventListener("resize", measure);
-  }, []);
+  const pageCount = Math.max(1, Math.ceil(visible.length / PAGE_SIZE));
+  const safePage = Math.min(page, pageCount - 1);
+  const pageRows = visible.slice(safePage * PAGE_SIZE, safePage * PAGE_SIZE + PAGE_SIZE);
 
-  const virtualizer = useWindowVirtualizer({
-    count: visible.length,
-    estimateSize: () => ROW_HEIGHT_ESTIMATE,
-    overscan: OVERSCAN,
-    scrollMargin,
-  });
+  const rangeStart = visible.length === 0 ? 0 : safePage * PAGE_SIZE + 1;
+  const rangeEnd = Math.min(visible.length, safePage * PAGE_SIZE + PAGE_SIZE);
 
   return (
     <Cell tone="white" pad={false}>
@@ -79,53 +50,85 @@ export function ValidatorList({
         <input
           type="search"
           value={query}
-          onChange={(e) => setQuery(e.target.value)}
+          onChange={(e) => {
+            setQuery(e.target.value);
+            setPage(0);
+          }}
           placeholder="Search by name or pubkey…"
           aria-label="Filter validators"
           className="w-full bg-transparent text-sm outline-none placeholder:text-[color:var(--fg-subtle)]"
           style={{ color: "var(--fg)", fontFamily: "var(--font-mono)" }}
         />
       </div>
-      <div ref={parentRef}>
-        {visible.length === 0 ? (
-          <div
-            className="px-4 py-6 text-sm sm:px-5"
-            style={{ color: "var(--fg-muted)" }}
+      {visible.length === 0 ? (
+        <div
+          className="px-4 py-6 text-sm sm:px-5"
+          style={{ color: "var(--fg-muted)" }}
+        >
+          No validators match “{query}”.
+        </div>
+      ) : (
+        <ul>
+          {pageRows.map(({ v, rank }) => (
+            <li key={v.pubkey}>
+              <ValidatorRow
+                rank={rank}
+                validator={v}
+                totalSol={totalSol}
+                isSelected={selectedPubkey === v.pubkey}
+                onPick={() => onSelect(v)}
+              />
+            </li>
+          ))}
+        </ul>
+      )}
+      <div
+        className="flex items-center justify-between gap-3 border-t px-4 py-3 text-xs sm:px-5"
+        style={{ borderColor: "var(--border)", color: "var(--fg-muted)" }}
+      >
+        <span
+          className="font-bold uppercase tracking-[0.18em]"
+          style={{ fontFamily: "var(--font-mono)" }}
+        >
+          {rangeStart}–{rangeEnd} of {visible.length}
+        </span>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setPage((p) => Math.max(0, p - 1))}
+            disabled={safePage === 0}
+            className="px-3 py-1.5 text-[11px] font-bold uppercase tracking-[0.18em] transition disabled:opacity-30"
+            style={{
+              border: "1px solid var(--border)",
+              borderRadius: "6px",
+              color: "var(--fg)",
+              cursor: safePage === 0 ? "not-allowed" : "pointer",
+            }}
           >
-            No validators match “{query}”.
-          </div>
-        ) : (
-          <ul
-            className="relative w-full"
-            style={{ height: virtualizer.getTotalSize() }}
+            ← Prev
+          </button>
+          <span
+            className="tabular-nums"
+            style={{ fontFamily: "var(--font-mono)" }}
           >
-            {virtualizer.getVirtualItems().map((vi) => {
-              const { v, rank } = visible[vi.index];
-              return (
-                <li
-                  key={v.pubkey}
-                  ref={virtualizer.measureElement}
-                  data-index={vi.index}
-                  className="absolute inset-x-0"
-                  style={{ transform: `translateY(${vi.start - scrollMargin}px)` }}
-                >
-                  <ValidatorRowItem
-                    rank={rank}
-                    validator={v}
-                    totalSol={totalSol}
-                    isSelected={selectedPubkey === v.pubkey}
-                    onPick={() => onSelect(v)}
-                  />
-                </li>
-              );
-            })}
-          </ul>
-        )}
+            {safePage + 1} / {pageCount}
+          </span>
+          <button
+            type="button"
+            onClick={() => setPage((p) => Math.min(pageCount - 1, p + 1))}
+            disabled={safePage >= pageCount - 1}
+            className="px-3 py-1.5 text-[11px] font-bold uppercase tracking-[0.18em] transition disabled:opacity-30"
+            style={{
+              border: "1px solid var(--border)",
+              borderRadius: "6px",
+              color: "var(--fg)",
+              cursor: safePage >= pageCount - 1 ? "not-allowed" : "pointer",
+            }}
+          >
+            Next →
+          </button>
+        </div>
       </div>
     </Cell>
   );
-}
-
-function ValidatorRowItem(props: React.ComponentProps<typeof ValidatorRow>) {
-  return <ValidatorRow {...props} />;
 }

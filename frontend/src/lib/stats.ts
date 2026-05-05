@@ -2,6 +2,11 @@ import type { ConfidenceTier, Location, ProviderStake, StoredValidator } from ".
 import { CONTINENT_LABEL, continentOf, countryName, KEY_MARKETS, type Continent } from "./geo";
 
 const LAMPORTS_PER_SOL = 1_000_000_000;
+// Approximate Solana total supply. No hard cap — supply grows with inflation
+// (~4.5% disinflating to ~1.5% long-run). Bump this every few months as the
+// figure drifts; we only use it for a "X% of supply staked" framing where a
+// percentage point of error doesn't change the story.
+export const SOL_TOTAL_SUPPLY = 625_000_000;
 // Solana mainnet epoch length in slots. ~432,000 slots per epoch (~2 days at
 // 400ms target slot time). A validator's expected leader slots per epoch is
 // approximately stake_share × SLOTS_PER_EPOCH.
