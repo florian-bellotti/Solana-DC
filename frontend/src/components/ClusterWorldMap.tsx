@@ -639,7 +639,7 @@ export function ClusterWorldMap({
         <span className="vm-display font-medium" style={{ color: "var(--fg)" }}>
           Confidence
         </span>
-        {(["datacenter", "city", "country", "unknown"] as ConfidenceTier[]).map((tier) => (
+        {(["datacenter", "city", "country"] as ConfidenceTier[]).map((tier) => (
           <span key={tier} className="inline-flex items-center gap-1.5">
             <span
               className="inline-block h-2.5 w-2.5"
