@@ -1,10 +1,10 @@
-# validator-map — deployment
+# Solana DC — deployment
 
 A `docker-compose` stack of backend services on the host. The frontend is
-deployed separately on Vercel and reaches this host over the public internet
-at `http://72.61.93.60:8090`. Survives session disconnects via Docker's
-restart policies. Resumable: kill the disambiguate container at any time
-and the next start picks up where it stopped.
+deployed separately (e.g. on Vercel) and reaches this host over the public
+internet at `http://<your-host>:8090`. Survives session disconnects via
+Docker's restart policies. Resumable: kill the disambiguate container at
+any time and the next start picks up where it stopped.
 
 ## Services
 
@@ -15,8 +15,8 @@ and the next start picks up where it stopped.
 | `scanner-disambiguate`      | Phase-2 Globalping `--all` ping run, **resumable**                           | only with `--profile disambiguate`      |
 | `scanner-disambiguate-ripe` | Same flow but using the RIPE Atlas backend                                   | only with `--profile disambiguate-ripe` |
 
-The frontend is hosted on Vercel; configure `BACKEND_URL=http://72.61.93.60:8090`
-(and optionally `BACKEND_REVALIDATE_SECONDS=300`) in the Vercel project's
+If you host the frontend on Vercel, configure `BACKEND_URL=http://<your-host>:8090`
+(and optionally `BACKEND_REVALIDATE_SECONDS=300`) in the project's
 environment variables. The frontend only talks to the backend from server
 components (`src/lib/api.ts` is `server-only`), so the URL never reaches the
 browser and CORS is not involved.
@@ -85,10 +85,10 @@ docker compose up -d
 
 # Verify (locally on the host, and from anywhere on the internet)
 curl http://127.0.0.1:8090/v1/health
-curl 'http://72.61.93.60:8090/v1/validators?limit=5' | jq .
+curl 'http://<your-host>:8090/v1/validators?limit=5' | jq .
 ```
 
-The Vercel-deployed frontend will hit `http://72.61.93.60:8090` directly —
+The Vercel-deployed frontend will hit `http://<your-host>:8090` directly —
 make sure the host firewall allows inbound TCP on port 8090.
 
 ## Globalping disambiguate (Phase 2 — all 756 validators)
@@ -138,7 +138,7 @@ Total wall-clock: 756 × 12 s ≈ **2.5 hours**.
 docker compose logs -f scanner          # scheduled scan output
 docker compose logs -f api              # API requests
 docker compose ps                       # container states
-docker compose exec api sqlite3 /app/data/validator-map.sqlite \
+docker compose exec api sqlite3 /app/data/solana-dc.sqlite \
   "SELECT confidence_tier, COUNT(*) FROM validators GROUP BY confidence_tier"
 
 # Stop everything (data preserved — bind-mount dirs survive `down -v`)
@@ -155,7 +155,7 @@ sudo rm -rf backend/data backend/cache
   the profile's `bind` from `127.0.0.1:8080` to `0.0.0.0:8080` at build
   time so the host's port mapping can reach it. Compose maps host port
   **8090** → container 8080 on `0.0.0.0:8090:8080` so the Vercel frontend
-  can reach it over the public internet at `http://72.61.93.60:8090`.
+  can reach it over the public internet at `http://<your-host>:8090`.
 - SQLite is single-writer: the `scanner` container is the only writer; api +
   scanner-disambiguate read (and disambiguate writes its own resolutions on
   the row it just pinged). Stay on this contract — concurrent writers will

@@ -56,6 +56,6 @@ tower = "0.5.1"
 tower-http = "0.6.1"
 
 # Internal
-validator-map-common = { path = "crates/validator-map-common" }
-validator-map-pipeline = { path = "crates/validator-map-pipeline" }
-validator-map-storage = { path = "crates/validator-map-storage" }
+solana-dc-common = { path = "crates/solana-dc-common" }
+solana-dc-pipeline = { path = "crates/solana-dc-pipeline" }
+solana-dc-storage = { path = "crates/solana-dc-storage" }

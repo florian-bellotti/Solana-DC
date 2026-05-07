@@ -1,13 +1,13 @@
-# validator-map — backend
+# Solana DC — backend
 
-Rust backend for `validator-map`. Two long-running concerns produced from one cargo workspace:
+Rust backend for `solana-dc`. Two long-running concerns produced from one cargo workspace:
 
-- **`validator-map-scanner`** (binary) — periodic job that resolves every Solana mainnet validator's network location and persists the result to SQLite. Also runs as a one-shot CLI via `--once`, exposes a `refresh-cache` subcommand to pull cloud IP-range snapshots, and a `disambiguate` subcommand for active ping measurement.
-- **`validator-map-api`** (binary) — read-only HTTP API consumed by the Next.js server in `../frontend/`. Reachable on the public internet at `http://72.61.93.60:8090` so the Vercel-hosted frontend can call it; the only access control is a per-IP rate limiter, since every endpoint serves data that is already publicly derivable from the cluster.
+- **`solana-dc-scanner`** (binary) — periodic job that resolves every Solana mainnet validator's network location and persists the result to SQLite. Also runs as a one-shot CLI via `--once`, exposes a `refresh-cache` subcommand to pull cloud IP-range snapshots, and a `disambiguate` subcommand for active ping measurement.
+- **`solana-dc-api`** (binary) — read-only HTTP API consumed by the Next.js server in `../frontend/`. When deployed, exposed on the public internet at `http://<your-host>:8090` so a Vercel-hosted frontend can call it; the only access control is a per-IP rate limiter, since every endpoint serves data that is already publicly derivable from the cluster.
 
 The frontend never talks to this API directly from the browser — all calls are proxied through Next.js server components / route handlers, which is what keeps the wire shape (lamports as strings, etc.) hidden from clients. The API binary itself binds `127.0.0.1:8080` locally; the Docker image rewrites the bind to `0.0.0.0:8080` so docker-compose can map host port 8090 to it.
 
-For Rust coding conventions (workspace structure, Cargo.toml rules, error handling, naming, testing, logging), see `docs/coding-style.md`. This file documents only what is project-specific. All `cargo` commands run from this `backend/` directory.
+All `cargo` commands run from this `backend/` directory.
 
 ## Pipeline
 
@@ -15,7 +15,7 @@ For Rust coding conventions (workspace structure, Cargo.toml rules, error handli
 
 1. **Source** — Solana RPC `getClusterNodes` + `getVoteAccounts`, merged. Non-staked gossip participants (RPC-only, closed vote accounts) are dropped at this stage so they never burn enrichment budget.
 2. **rDNS** — PTR per IP via `hickory-resolver`.
-3. **Cloud IP ranges** — IP↔(provider, region) match against snapshots in `cache/cloud-ranges/`. Snapshots are populated by `validator-map-scanner refresh-cache` (AWS, GCP, DigitalOcean, Cloudflare). Azure / Hetzner / OVH have no clean public source.
+3. **Cloud IP ranges** — IP↔(provider, region) match against snapshots in `cache/cloud-ranges/`. Snapshots are populated by `solana-dc-scanner refresh-cache` (AWS, GCP, DigitalOcean, Cloudflare). Azure / Hetzner / OVH have no clean public source.
 4. **iptoasn** — bulk IP→(ASN, country, org) lookup via the public iptoasn.com dataset (~520k IPv4 ranges, in-memory binary search). Refreshed every 14 days at scanner startup.
 5. **MaxMind GeoLite2** — fallback city + ASN for the 5–10 % the iptoasn dataset doesn't pin precisely. Requires user-supplied `.mmdb` files (see *GeoLite2 setup* below).
 6. **RDAP** — registry lookup against `rdap.org`, with on-disk cache.
@@ -23,7 +23,7 @@ For Rust coding conventions (workspace structure, Cargo.toml rules, error handli
 
 ### Active measurement (on-demand)
 
-`validator-map-scanner disambiguate --backend {ripe-atlas|globalping}` runs 1–3 narrowing ping passes per candidate validator:
+`solana-dc-scanner disambiguate --backend {ripe-atlas|globalping}` runs 1–3 narrowing ping passes per candidate validator:
 
 - **Pass 1** picks `probes_per_pass` anchors. When the validator already carries a passive-enrichment `(lat, lon)` (city tier from GeoIP, country centroid, …) the selection is biased to anchors within `PRIOR_INITIAL_RADIUS_KM` (3 000 km, ~one continent) of that prior. Falls back to a globally-diverse greedy farthest-point spread when no prior is set or the radius is empty of anchors. Without the prior bias, validators in under-anchored regions (Africa, parts of South America) would burn pass 1 on the wrong hemisphere.
 - **Pass 2 / 3** focus around the previous pass's closest probe. Search radius is derived from the best RTT (`rtt × 100 km/ms × narrow_safety_factor`, capped at 5 000 km — one continent span).
@@ -70,8 +70,6 @@ backend/
 ├── .dockerignore
 ├── .env                           # gitignored — APP_GLOBALPING_API_KEY
 ├── CLAUDE.md
-├── docs/
-│   └── coding-style.md
 ├── profiles/
 │   └── mainnet.json               # RPC URL, scanner interval, cache TTLs
 ├── cache/                         # gitignored runtime data
@@ -82,14 +80,14 @@ backend/
 │   ├── rdap/                      # per-IP RDAP responses
 │   └── peeringdb/                 # per-ASN facility lists
 ├── data/
-│   └── validator-map.sqlite       # auto-created on first run
+│   └── solana-dc.sqlite       # auto-created on first run
 ├── .cargo/config.toml             # dev env vars
 └── crates/
-    ├── validator-map-common/      # types, errors, Display+FromStr for tier/status
-    ├── validator-map-pipeline/    # source + http helper + enrichers + resolver
-    ├── validator-map-storage/     # sqlx + SQLite, repos, migrations
-    ├── validator-map-scanner/     # binary: scheduled scanner + refresh-cache + disambiguate
-    └── validator-map-api/         # binary: HTTP API (axum)
+    ├── solana-dc-common/      # types, errors, Display+FromStr for tier/status
+    ├── solana-dc-pipeline/    # source + http helper + enrichers + resolver
+    ├── solana-dc-storage/     # sqlx + SQLite, repos, migrations
+    ├── solana-dc-scanner/     # binary: scheduled scanner + refresh-cache + disambiguate
+    └── solana-dc-api/         # binary: HTTP API (axum)
 ```
 
 Dependency graph:
@@ -103,7 +101,7 @@ common, storage ← api
 
 The pipeline crate is storage-agnostic — it produces `Resolution` values and lets the scanner persist them. A shared `pipeline::http` module owns the reqwest client construction + a `fetch_json` helper used by all HTTP-based enrichers (rdap, peeringdb, iptoasn) and the Solana RPC source.
 
-## Domain model (lives in `validator-map-common`)
+## Domain model (lives in `solana-dc-common`)
 
 - `Validator { pubkey, stake_lamports, delinquent, gossip, tpu, rpc, version }` — `stake_lamports` is a `u64` in Rust but **serialised as a JSON string** (top mainnet validators carry ~1.5 × 10^16 lamports, exceeding JS's safe-integer range). The Next.js client converts back to `Number` at the API boundary.
 - `Signal` — one piece of evidence: `Rdns`, `Rdap(Asn)`, `Iptoasn(Asn)`, `PeeringdbFacility(Facility)`, `CloudRange { provider, region, cidr, ip_role }`, `GeoIpCity { …, ip_role }`, `GeoIpAsn(Asn)`, `ActivePingLatency { source, probe_id, probe_city, probe_country, probe_latitude, probe_longitude, rtt_ms }`. The `ip_role` field on per-IP variants tags which of (gossip / TPU / RPC) the signal came from. The `source` field on `ActivePingLatency` is `"ripe_atlas"` or `"globalping"`. The variant is also accepted under its old `ripe_atlas_latency` name for backward compat. Always preserved end-to-end as the audit trail. `Signal::as_asn()` extracts the ASN from any ASN-bearing variant.
@@ -118,7 +116,7 @@ The pipeline crate is storage-agnostic — it produces `Resolution` values and l
 
 ## Storage (SQLite via sqlx)
 
-Two tables, no history (latest resolution overwrites). Migrations in `crates/validator-map-storage/migrations/`.
+Two tables, no history (latest resolution overwrites). Migrations in `crates/solana-dc-storage/migrations/`.
 
 ```sql
 validators(
@@ -148,7 +146,7 @@ After each scan, `delete_stale_since(scan_started_at)` evicts validators that we
 
 JSON. Local runs bind to `127.0.0.1:8080`; the Docker image rewrites the bind to `0.0.0.0:8080` at build time so docker-compose's host port mapping (`0.0.0.0:8090:8080`) can reach it from the public internet.
 
-Per-IP rate limiting (in `crates/validator-map-api/src/rate_limit.rs`):
+Per-IP rate limiting (in `crates/solana-dc-api/src/rate_limit.rs`):
 
 - Token-bucket limiter keyed on the connecting IP. Refill rate = `ApiConfig::rate_limit_per_second`, capacity = `rate_limit_burst`. Override at runtime via `APP_RATE_LIMIT_PER_SECOND` / `APP_RATE_LIMIT_BURST`.
 - `/v1/health` is exempt so liveness probes can't be limited out.
@@ -159,30 +157,30 @@ Per-IP rate limiting (in `crates/validator-map-api/src/rate_limit.rs`):
 
 ```bash
 # Run scheduled (default: every 6 h)
-cargo run --bin validator-map-scanner
+cargo run --bin solana-dc-scanner
 
 # Single scan (CLI mode)
-cargo run --bin validator-map-scanner -- --once
+cargo run --bin solana-dc-scanner -- --once
 
 # Refresh cloud IP-range snapshots (manual; not triggered by the scan loop)
-cargo run --bin validator-map-scanner -- refresh-cache
+cargo run --bin solana-dc-scanner -- refresh-cache
 
 # Active-ping disambiguation. Backends: ripe-atlas (default) | globalping.
 APP_RIPE_ATLAS_API_KEY=$YOUR_KEY \
-  cargo run --bin validator-map-scanner -- disambiguate --backend ripe-atlas --limit 50 --tier country
+  cargo run --bin solana-dc-scanner -- disambiguate --backend ripe-atlas --limit 50 --tier country
 
 APP_GLOBALPING_API_KEY=$YOUR_KEY \
-  cargo run --bin validator-map-scanner -- disambiguate --backend globalping --limit 50 --tier country
+  cargo run --bin solana-dc-scanner -- disambiguate --backend globalping --limit 50 --tier country
 
 # Full-fleet, resumable run with rate-limit pacing.
 APP_GLOBALPING_API_KEY=$YOUR_KEY \
-  cargo run --bin validator-map-scanner -- disambiguate --backend globalping --all --throttle-secs 12
+  cargo run --bin solana-dc-scanner -- disambiguate --backend globalping --all --throttle-secs 12
 
 # Re-verify city-tier validators where iptoasn.country ≠ geo_ip_city.country.
-cargo run --bin validator-map-scanner -- disambiguate --backend globalping --verify-city --limit 50
+cargo run --bin solana-dc-scanner -- disambiguate --backend globalping --verify-city --limit 50
 
 # Single-pubkey debug.
-cargo run --bin validator-map-scanner -- disambiguate --backend globalping --pubkey <pubkey>
+cargo run --bin solana-dc-scanner -- disambiguate --backend globalping --pubkey <pubkey>
 ```
 
 Scan loop: fetch staked validators → enrich each IP (rDNS, cloud-ranges, iptoasn, GeoIP, RDAP in parallel; PeeringDB in a second wave fed by the surfaced ASNs) → resolve, preserving prior `ActivePingLatency` signals when the TPU IP is unchanged → upsert. Failures during enrichment of a single validator are logged and counted; they don't abort the scan. Completion records a `scan_runs` row.
@@ -260,10 +258,10 @@ cargo clippy --all
 
 Tests live in:
 
-- `validator-map-pipeline` — resolver scoring (incl. active-ping override / weighted centroid / split-deployment), hostname pattern detection, JSON-RPC parse helpers, adaptive-narrowing helpers.
-- `validator-map-storage` — provider canonicalization unit tests + `tests/storage_integration.rs` round-trips (`upsert` / `list` / `count` / `delete_stale_since` / `scan_runs`, plus a regression test asserting `stake_lamports` serialises as a JSON string and that active-ping signals are preserved across passive scans).
-- `validator-map-api` — handler integration tests against an in-memory SQLite (health, list filtering, single-validator lookup, provider stake sum, scan-latest 404) plus unit tests for the rate-limit token bucket.
-- `validator-map-scanner` — counter wiring + active-ping preservation under the scanner's resolve-with-preserved code path.
+- `solana-dc-pipeline` — resolver scoring (incl. active-ping override / weighted centroid / split-deployment), hostname pattern detection, JSON-RPC parse helpers, adaptive-narrowing helpers.
+- `solana-dc-storage` — provider canonicalization unit tests + `tests/storage_integration.rs` round-trips (`upsert` / `list` / `count` / `delete_stale_since` / `scan_runs`, plus a regression test asserting `stake_lamports` serialises as a JSON string and that active-ping signals are preserved across passive scans).
+- `solana-dc-api` — handler integration tests against an in-memory SQLite (health, list filtering, single-validator lookup, provider stake sum, scan-latest 404) plus unit tests for the rate-limit token bucket.
+- `solana-dc-scanner` — counter wiring + active-ping preservation under the scanner's resolve-with-preserved code path.
 
 ## Design choices
 

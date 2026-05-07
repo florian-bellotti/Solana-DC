@@ -1,4 +1,4 @@
-# validator-map
+# Solana DC
 
 Locate Solana mainnet validators at **datacenter granularity** so HFT teams can pick a co-location facility that minimises latency to the top-stake validators.
 
@@ -28,8 +28,8 @@ Optional: **Docker Desktop** if you want to run the full stack via `docker compo
 ### 1. Clone and install
 
 ```bash
-git clone <repo-url> validator-map
-cd validator-map
+git clone <repo-url> solana-dc
+cd solana-dc
 
 # Backend
 ( cd backend && cargo build --all )
@@ -67,7 +67,7 @@ The scanner detects AWS / GCP / DigitalOcean / Cloudflare hosting only when loca
 
 ```bash
 cd backend
-cargo run --bin validator-map-scanner -- refresh-cache
+cargo run --bin solana-dc-scanner -- refresh-cache
 ```
 
 Re-run this every few weeks; provider ranges drift slowly.
@@ -90,8 +90,8 @@ In two terminals from the repo root:
 ```bash
 # Terminal 1 — backend: one-shot scan, then start the API
 cd backend
-cargo run --bin validator-map-scanner -- --once
-cargo run --bin validator-map-api
+cargo run --bin solana-dc-scanner -- --once
+cargo run --bin solana-dc-api
 ```
 
 ```bash
@@ -102,7 +102,7 @@ pnpm dev
 
 Open <http://localhost:3000>. The frontend talks to the API at `http://127.0.0.1:8080`; override with `BACKEND_URL` in `frontend/.env.local` if you need a different target.
 
-The first scan typically completes in under a minute and stores ~750 validators in `backend/data/validator-map.sqlite`.
+The first scan typically completes in under a minute and stores ~750 validators in `backend/data/solana-dc.sqlite`.
 
 ### 6. (Optional) Active ping with Globalping
 
@@ -112,15 +112,15 @@ Promote `country`-tier validators to `city` (and contradict GeoIP errors) with a
 cd backend
 
 # Top-stake country-tier validators (~33 today)
-cargo run --bin validator-map-scanner -- \
+cargo run --bin solana-dc-scanner -- \
   disambiguate --backend globalping --tier country --limit 50
 
 # Re-verify city-tier validators where iptoasn ≠ MaxMind country
-cargo run --bin validator-map-scanner -- \
+cargo run --bin solana-dc-scanner -- \
   disambiguate --backend globalping --verify-city --limit 50
 
 # Full fleet, resumable, throttled to stay under 500 measurements/hr
-cargo run --bin validator-map-scanner -- \
+cargo run --bin solana-dc-scanner -- \
   disambiguate --backend globalping --all --throttle-secs 12
 ```
 
@@ -150,7 +150,7 @@ The compose stack only ships the backend (`api` on host port `8090`, plus the `s
 ## Repository layout
 
 ```
-validator-map/
+solana-dc/
 ├── README.md             # this file
 ├── DEPLOY.md             # production / server deployment guide
 ├── docker-compose.yml    # backend stack (api, scanner, scanner-disambiguate{,-ripe} profile-gated)
@@ -176,14 +176,18 @@ validator-map/
 ( cd frontend && pnpm lint && pnpm build )
 
 # Scanner CLI
-cargo run --bin validator-map-scanner -- --help
-cargo run --bin validator-map-scanner -- disambiguate --help
+cargo run --bin solana-dc-scanner -- --help
+cargo run --bin solana-dc-scanner -- disambiguate --help
 
 # Inspect SQLite directly
-sqlite3 backend/data/validator-map.sqlite \
+sqlite3 backend/data/solana-dc.sqlite \
   "SELECT confidence_tier, COUNT(*) FROM validators GROUP BY confidence_tier"
 
 # Quick API sanity check
 curl http://127.0.0.1:8080/v1/health
 curl 'http://127.0.0.1:8080/v1/validators?limit=5' | jq .
 ```
+
+## License
+
+[MIT](LICENSE).

@@ -1,4 +1,4 @@
-# validator-map / frontend
+# Solana DC / frontend
 
 Web UI consuming the JSON Resolutions emitted by `backend/`. Renders Solana mainnet validators on a map at datacenter granularity so HFT teams can pick a co-location facility.
 
@@ -11,7 +11,7 @@ pnpm build
 pnpm lint
 ```
 
-Set `BACKEND_URL` (default `http://127.0.0.1:8080`) and `BACKEND_REVALIDATE_SECONDS` (default `300`) in `.env.local` to point at a different backend. In production the frontend is deployed on Vercel and `BACKEND_URL` is set to `http://72.61.93.60:8090` (the host that runs the docker-compose backend stack). Both variables are only read from server components (`src/lib/api.ts` is `server-only`), so the URL never reaches the browser and CORS is not a factor.
+Set `BACKEND_URL` (default `http://127.0.0.1:8080`) and `BACKEND_REVALIDATE_SECONDS` (default `300`) in `.env.local` to point at a different backend. When deploying on Vercel, set `BACKEND_URL=http://<your-host>:8090` (the public address of the box that runs the docker-compose backend stack). Both variables are only read from server components (`src/lib/api.ts` is `server-only`), so the URL never reaches the browser and CORS is not a factor.
 
 ## Stack
 

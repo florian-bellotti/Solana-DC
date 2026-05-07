@@ -1,0 +1,27 @@
+[package]
+name = "solana-dc-scanner"
+version.workspace = true
+edition.workspace = true
+
+[[bin]]
+name = "solana-dc-scanner"
+path = "src/main.rs"
+
+[dependencies]
+solana-dc-common = { workspace = true }
+solana-dc-pipeline = { workspace = true }
+solana-dc-storage = { workspace = true }
+
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "signal", "time"] }
+futures = { workspace = true }
+async-trait = { workspace = true }
+
+clap = { workspace = true, features = ["derive", "env"] }
+anyhow = { workspace = true }
+serde_json = { workspace = true }
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true, features = ["env-filter", "fmt"] }
+chrono = { workspace = true, features = ["serde"] }
+
+[dev-dependencies]
+tempfile = "3.13.0"

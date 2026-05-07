@@ -1,0 +1,33 @@
+[package]
+name = "solana-dc-api"
+version.workspace = true
+edition.workspace = true
+
+[[bin]]
+name = "solana-dc-api"
+path = "src/main.rs"
+
+[dependencies]
+solana-dc-common = { workspace = true }
+solana-dc-pipeline = { workspace = true }
+solana-dc-storage = { workspace = true }
+
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "signal", "net"] }
+async-trait = { workspace = true }
+
+clap = { workspace = true, features = ["derive", "env"] }
+anyhow = { workspace = true }
+serde = { workspace = true, features = ["derive"] }
+serde_json = { workspace = true }
+
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true, features = ["env-filter", "fmt"] }
+
+axum = { workspace = true }
+tower = { workspace = true, features = ["util"] }
+tower-http = { workspace = true, features = ["trace", "cors"] }
+
+chrono = { workspace = true, features = ["serde"] }
+
+[dev-dependencies]
+tempfile = "3.13.0"
