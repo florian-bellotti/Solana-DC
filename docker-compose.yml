@@ -3,9 +3,8 @@
 # The frontend is deployed on Vercel and reaches this host at
 # http://72.61.93.60:8090 — set BACKEND_URL on Vercel to that value.
 #
-#   docker compose up -d                                # api + scheduled scanner
-#   docker compose --profile disambiguate up -d         # adds the Globalping --all run
-#   docker compose --profile disambiguate-ripe up -d    # adds the RIPE Atlas --all run
+#   docker compose up -d                                # api + scanner + looping Globalping disambiguate
+#   docker compose --profile disambiguate-ripe up -d    # adds a one-shot RIPE Atlas --all run
 #   docker compose logs -f scanner-disambiguate         # watch progress (or -ripe variant)
 #   docker compose down                                 # stop without losing data (volumes persist)
 #
@@ -61,24 +60,26 @@ services:
     depends_on:
       - api
 
-  # ---- One-shot Globalping disambiguate (Phase 2) ------------------------------
-  # Started only when --profile disambiguate is passed:
-  #   docker compose --profile disambiguate up -d scanner-disambiguate
-  # Resumable: if the container is killed, restart picks up unpinged validators.
+  # ---- Looping Globalping disambiguate (Phase 2) --------------------------------
+  # Long-running service: sweeps every validator missing an ActivePingLatency
+  # signal, then sleeps 6 h and sweeps again. Steady-state iterations are
+  # cheap — they only re-measure validators whose signals eroded (TPU IP
+  # changed, node evicted and re-joined, brand new validator). The sweep
+  # self-paces from actual probe consumption to stay under Globalping's
+  # 500 probes/hr free tier, and backs off 15 min on a 429.
   scanner-disambiguate:
     build:
       context: ./backend
     image: validator-map-backend:latest
     container_name: vmap-scanner-disambiguate
-    profiles: ["disambiguate"]
     command:
       - validator-map-scanner
       - disambiguate
       - --backend
       - globalping
       - --all
-      - --throttle-secs
-      - "12"
+      - --loop-interval-secs
+      - "21600"
     volumes:
       - ./backend/data:/app/data
       - ./backend/cache:/app/cache
@@ -86,10 +87,7 @@ services:
       - ./backend/.env
     environment:
       - RUST_LOG=info,validator_map=info,sqlx=warn
-    # `on-failure` so it doesn't loop forever once the run completes
-    # (exit 0). A SIGKILL or non-zero exit triggers a restart, which is the
-    # resumability path: the new container's --all skips already-pinged rows.
-    restart: on-failure:50
+    restart: unless-stopped
 
   # ---- One-shot RIPE Atlas disambiguate ----------------------------------------
   # Same flow as scanner-disambiguate but uses the RIPE Atlas backend (different

@@ -42,7 +42,11 @@ Both produce `Signal::ActivePingLatency { source, ... }` so the resolver treats 
 
 **`--verify-city` mode:** targets validators where `iptoasn.country` ≠ `geo_ip_city.country` (registrar mismatch — strong indicator MaxMind's city is wrong). Runs active ping on the TPU IP. Resolver overrides the GeoIP city when closest probe RTT < 3 ms and its city name differs (case- and accent-insensitive prefix match handles "Frankfurt am Main" / "São Paulo" forms). Confidence rises to 0.70 once the override fires — measurement-confirmed beats GeoIP-only.
 
-**`--all` mode:** iterates over every validator (sorted by stake desc), skipping any that already carry an `ActivePingLatency` signal. Resumable: a killed run picks up exactly where it stopped on relaunch. Pair with `--throttle-secs N` to stay under the backend's per-hour rate limit; `--all` also lifts the `max_credits_per_run` / `max_probes_per_run` budget caps (the throttle becomes the only governor).
+**`--all` mode:** iterates over every validator (sorted by stake desc), skipping any that already carry an `ActivePingLatency` signal. Resumable: a killed run picks up exactly where it stopped on relaunch. `--all` lifts the `max_credits_per_run` / `max_probes_per_run` budget caps.
+
+**Rate limiting:** Globalping sweeps self-pace from actual probe consumption (7.2 s of sleep per probe used = 500 probes/hr, the free-tier cap) and back off 15 min when the API answers 429 — without the backoff, one exhausted quota window turns every remaining candidate into an error. `--throttle-secs N` is only a floor on the inter-validator sleep; it is the sole governor for RIPE Atlas, which bills from a credit balance with no hourly window.
+
+**`--loop-interval-secs N` mode:** instead of exiting after one sweep, sleep N seconds and sweep again, forever (transient failures are logged, never fatal). Combined with `--all` this keeps active-measurement coverage alive unattended: each iteration only re-measures validators whose signals eroded (TPU IP changed, node evicted and re-joined, new validator), so steady-state iterations are nearly free. This is how the `scanner-disambiguate` compose service runs in production.
 
 The legacy `ripe-disambiguate` subcommand is kept as a deprecated alias for `disambiguate --backend ripe-atlas`.
 
@@ -174,9 +178,14 @@ APP_RIPE_ATLAS_API_KEY=$YOUR_KEY \
 APP_GLOBALPING_API_KEY=$YOUR_KEY \
   cargo run --bin validator-map-scanner -- disambiguate --backend globalping --limit 50 --tier country
 
-# Full-fleet, resumable run with rate-limit pacing.
+# Full-fleet, resumable run (self-paces to Globalping's 500 probes/hr).
 APP_GLOBALPING_API_KEY=$YOUR_KEY \
-  cargo run --bin validator-map-scanner -- disambiguate --backend globalping --all --throttle-secs 12
+  cargo run --bin validator-map-scanner -- disambiguate --backend globalping --all
+
+# Same, but as a permanent service: re-sweep every 6 h, only touching
+# validators whose active-ping signals eroded since the last iteration.
+APP_GLOBALPING_API_KEY=$YOUR_KEY \
+  cargo run --bin validator-map-scanner -- disambiguate --backend globalping --all --loop-interval-secs 21600
 
 # Re-verify city-tier validators where iptoasn.country ≠ geo_ip_city.country.
 cargo run --bin validator-map-scanner -- disambiguate --backend globalping --verify-city --limit 50
@@ -198,7 +207,7 @@ Credit / probe accounting:
 
 - **RIPE Atlas:** ping = 6 credits per probe (3 packets × 2 cr). Worst case = `probes_per_pass × max_passes × 6` per validator (default 5 × 3 × 6 = 90). Most validators converge in 1–2 passes (30–60 credits). The budget (`ripe_atlas.max_credits_per_run`, default 10 000) caps the run regardless of `--limit`.
 - **Globalping:** counts probes (one ping = one probe). Default budget `globalping.max_probes_per_run = 500`.
-- **`--all`** lifts both budget caps; `--throttle-secs` becomes the only rate-limit governor.
+- **`--all`** lifts both budget caps; rate limiting falls to the Globalping self-pacing (or `--throttle-secs` for RIPE Atlas).
 
 ## External services (all free tiers)
 

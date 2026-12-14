@@ -80,7 +80,7 @@ every few weeks — provider ranges drift slowly.
 # Build everything
 docker compose build
 
-# Start the always-on services (api + scheduled scanner)
+# Start the always-on services (api + scheduled scanner + looping disambiguate)
 docker compose up -d
 
 # Verify (locally on the host, and from anywhere on the internet)
@@ -91,14 +91,15 @@ curl 'http://72.61.93.60:8090/v1/validators?limit=5' | jq .
 The Vercel-deployed frontend will hit `http://72.61.93.60:8090` directly —
 make sure the host firewall allows inbound TCP on port 8090.
 
-## Globalping disambiguate (Phase 2 — all 756 validators)
+## Globalping disambiguate (Phase 2 — active measurement)
 
-Resumable, so kill / restart freely. Adds the `scanner-disambiguate`
-container to the running stack:
+`scanner-disambiguate` is part of the default stack (`docker compose up -d`).
+It sweeps every validator missing an `ActivePingLatency` signal, sleeps 6 h
+(`--loop-interval-secs 21600`), and sweeps again — forever. Steady-state
+iterations only re-measure validators whose signals eroded (TPU IP changed,
+eviction + re-join, new validator), so they are nearly free.
 
 ```bash
-docker compose --profile disambiguate up -d scanner-disambiguate
-
 # Watch live progress (one log line per validator)
 docker compose logs -f scanner-disambiguate
 ```
@@ -109,28 +110,17 @@ Sample log line:
 INFO progress=42/634 pubkey=H4sm... probes_used=210 promoted=18 errors=0 disambiguating
 ```
 
-`634` here is the count of *unpinged* validators at the start of this run.
-A previous run that processed 122 validators leaves `756 − 122 = 634`. Killing
-the container and restarting picks up from validator #1 of the now-smaller
-remaining pool.
+`634` here is the count of *unpinged* validators at the start of this sweep.
+Killing / restarting the container is always safe: the next sweep skips
+already-pinged validators and picks up the remainder.
 
-The container exits cleanly (status 0) once every validator carries an
-`ActivePingLatency` signal. `restart: on-failure:50` brings it back only on
-crashes, not on normal completion.
+### Rate limit
 
-### Throttling vs. rate limit
-
-Globalping free tier = **500 measurements/hr** per authenticated key. The
-compose entry sets `--throttle-secs 12` (one validator every ~12 s). With
-~5 probes/validator average that's ~1 500 probes/hr; under the cap. Bump
-the throttle if you start hitting 429s in the logs:
-
-```bash
-# In docker-compose.yml under scanner-disambiguate.command, change "12" to "20".
-docker compose up -d scanner-disambiguate
-```
-
-Total wall-clock: 756 × 12 s ≈ **2.5 hours**.
+Globalping free tier = **500 probe-measurements/hr** per authenticated key.
+The sweep self-paces from actual consumption (7.2 s of sleep per probe used)
+and backs off 15 min when the API answers 429, so no manual throttle tuning
+is needed. A full-fleet first sweep (~650 validators × ~5–10 probes each)
+takes **8–13 hours** by construction — that's the quota, not a bug.
 
 ## Inspect / maintain
 

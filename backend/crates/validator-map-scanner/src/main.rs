@@ -74,12 +74,18 @@ enum Command {
         /// --verify-city.
         #[arg(long, default_value_t = false)]
         all: bool,
-        /// Sleep this many seconds between validators. Lets you stay under
-        /// per-hour rate limits (Globalping = 500 measurements/hr ≈ one
-        /// validator every ~12 s at worst-case 15 probes; safer to set
-        /// 8–10 s).
+        /// Minimum sleep in seconds between validators. Globalping runs also
+        /// self-pace from actual probe consumption (7.2 s per probe keeps the
+        /// run under the 500 probes/hr free tier), so this is only a floor.
         #[arg(long, default_value_t = 0)]
         throttle_secs: u64,
+        /// Re-run the sweep every N seconds instead of exiting after one
+        /// pass. Combined with --all this keeps the active-measurement
+        /// coverage alive forever: each iteration only measures validators
+        /// that lost their ActivePingLatency signals (TPU IP changed, node
+        /// evicted and re-joined, new validator). 0 = one-shot (default).
+        #[arg(long, default_value_t = 0)]
+        loop_interval_secs: u64,
     },
     /// Deprecated alias for `disambiguate --backend ripe-atlas`. Kept so any
     /// existing scripts / cron entries keep working.
@@ -126,11 +132,21 @@ async fn main() -> anyhow::Result<()> {
             pubkey,
             all,
             throttle_secs,
-        }) => Some((*backend, *limit, tier.clone(), *verify_city, pubkey.clone(), *all, *throttle_secs)),
-        Some(Command::RipeDisambiguate { limit, tier }) => Some((MeasurementBackend::RipeAtlas, *limit, tier.clone(), false, None, false, 0)),
+            loop_interval_secs,
+        }) => Some((
+            *backend,
+            *limit,
+            tier.clone(),
+            *verify_city,
+            pubkey.clone(),
+            *all,
+            *throttle_secs,
+            *loop_interval_secs,
+        )),
+        Some(Command::RipeDisambiguate { limit, tier }) => Some((MeasurementBackend::RipeAtlas, *limit, tier.clone(), false, None, false, 0, 0)),
         _ => None,
     };
-    if let Some((backend, limit, tier, verify_city, pubkey, all, throttle_secs)) = disambiguate {
+    if let Some((backend, limit, tier, verify_city, pubkey, all, throttle_secs, loop_interval_secs)) = disambiguate {
         let database = Database::connect(&config.database_url).await?;
         database.migrate().await?;
         let parsed_tier = ConfidenceTier::from_str(&tier).map_err(|e| anyhow::anyhow!("invalid --tier: {e}"))?;
@@ -169,8 +185,18 @@ async fn main() -> anyhow::Result<()> {
             // unpinged candidates.
             effective_limit = effective_limit.max(ALL_MODE_UNCAPPED_LIMIT as usize);
         }
-        run_disambiguate(&config, &database, effective_limit, selection, throttle_secs, backend).await?;
-        return Ok(());
+        loop {
+            // In loop mode a transient failure (registry fetch, network) must
+            // not kill the long-running service — log and retry next tick.
+            match run_disambiguate(&config, &database, effective_limit, selection.clone(), throttle_secs, backend).await {
+                Ok(()) if loop_interval_secs == 0 => return Ok(()),
+                Ok(()) => {},
+                Err(e) if loop_interval_secs == 0 => return Err(e.into()),
+                Err(e) => tracing::error!(error = %e, "disambiguate sweep failed; retrying next interval"),
+            }
+            tracing::info!(loop_interval_secs, "disambiguate sleeping until next sweep");
+            sleep(Duration::from_secs(loop_interval_secs)).await;
+        }
     }
 
     let scan_interval = Duration::from_secs(config.scanner.scan_interval_seconds);
@@ -390,6 +416,19 @@ const VERIFY_CITY_POOL_CAP: u64 = 5_000;
 /// upper bound; mainnet has ~750 validators today.
 const ALL_MODE_UNCAPPED_LIMIT: u64 = 100_000;
 
+/// Globalping free tier allows 500 probe-measurements per hour per
+/// authenticated user. Self-pacing from actual consumption (3600 s / 500
+/// = 7.2 s per probe) keeps a sweep under the cap regardless of how many
+/// passes each validator needs — a fixed per-validator throttle cannot,
+/// since consumption varies 5–15× between early-stop and worst case.
+const GLOBALPING_SECS_PER_PROBE: f64 = 3600.0 / 500.0;
+
+/// When the backend answers 429 the hourly quota is already gone; hammering
+/// the remaining candidates just converts them all into errors (the June
+/// 2026 run burned 647 errors this way). Back off long enough for a
+/// meaningful share of the quota window to roll over.
+const RATE_LIMIT_BACKOFF_SECS: u64 = 900;
+
 /// Which validators to feed into the disambiguate loop.
 #[derive(Debug, Clone)]
 enum CandidateSelection {
@@ -564,6 +603,17 @@ impl<'a> Backend<'a> {
         }
     }
 
+    /// Seconds to sleep after a validator that consumed `used` units, so the
+    /// sweep stays under the backend's hourly rate limit. RIPE Atlas bills
+    /// from a credit balance with no hourly window, so it needs no pacing
+    /// beyond the explicit --throttle-secs floor.
+    fn pace_secs(&self, used: u64) -> u64 {
+        match self {
+            Backend::RipeAtlas { .. } => 0,
+            Backend::Globalping { .. } => (used as f64 * GLOBALPING_SECS_PER_PROBE).ceil() as u64,
+        }
+    }
+
     fn max_passes(&self) -> usize {
         match self {
             Backend::RipeAtlas { config, .. } => config.max_passes,
@@ -706,65 +756,81 @@ async fn run_disambiguate(
             Err(e) => {
                 tracing::warn!(pubkey = %candidate.pubkey, backend = backend.name(), error = %e, "adaptive locate failed");
                 errors += 1;
+                // A 429 means the hourly quota is spent — pushing on turns
+                // every remaining candidate into another error. Wait for the
+                // window to roll over instead. (Failed candidates carry no
+                // ActivePingLatency signal, so a later --all sweep retries
+                // them anyway.)
+                if e.to_string().contains("429") {
+                    tracing::warn!(backoff_secs = RATE_LIMIT_BACKOFF_SECS, "rate limited; backing off");
+                    sleep(Duration::from_secs(RATE_LIMIT_BACKOFF_SECS)).await;
+                }
                 continue;
             },
         };
         total_used += result.credits_used;
         total_passes += result.passes.len() as u64;
 
-        let new_signals = result.all_signals();
-        if new_signals.is_empty() {
-            tracing::debug!(pubkey = %candidate.pubkey, "no usable RTTs from any pass");
-            continue;
+        // Labelled block instead of `continue` so every exit path still runs
+        // the pacing sleep below — the probes were consumed either way.
+        'process: {
+            let new_signals = result.all_signals();
+            if new_signals.is_empty() {
+                tracing::debug!(pubkey = %candidate.pubkey, "no usable RTTs from any pass");
+                break 'process;
+            }
+
+            // Re-enrich per-role so we can call resolve_by_role and keep the
+            // split-deployment logic intact. Resolving on the flattened signal
+            // list (the previous behaviour) caused gossip-side cloud_range hits
+            // to override TPU-derived primary locations after a disambiguate
+            // pass — DRpbCBMx flipped from "Newark/165 Halsey" back to
+            // "Ashburn/AWS us-east-1". Re-enrichment is cheap because PeeringDB,
+            // RDAP and iptoasn lookups are disk-cached.
+            let validator = stored_to_validator(&candidate);
+            let mut by_role: EnrichmentByRole = pipeline.enrichers.run_per_role(&validator).await;
+            let role = if validator.tpu == Some(ip) {
+                validator_map_common::IpRole::Tpu
+            } else if validator.gossip == Some(ip) {
+                validator_map_common::IpRole::Gossip
+            } else {
+                validator_map_common::IpRole::Rpc
+            };
+            let bucket = match role {
+                validator_map_common::IpRole::Gossip => &mut by_role.gossip,
+                validator_map_common::IpRole::Tpu => &mut by_role.tpu,
+                validator_map_common::IpRole::Rpc => &mut by_role.rpc,
+            };
+            bucket.extend(new_signals);
+
+            let (location, confidence) = resolver.resolve_by_role(&by_role);
+            let new_tier = confidence.tier;
+            let resolution = Resolution {
+                validator,
+                location,
+                confidence,
+                signals: by_role.flatten(),
+                resolved_at: Utc::now(),
+            };
+
+            if let Err(e) = repo.upsert(&resolution).await {
+                tracing::warn!(pubkey = %resolution.validator.pubkey, error = %e, "upsert failed");
+                errors += 1;
+                break 'process;
+            }
+
+            if matches!(new_tier, ConfidenceTier::City | ConfidenceTier::Datacenter) {
+                promoted += 1;
+            } else {
+                unchanged += 1;
+            }
         }
 
-        // Re-enrich per-role so we can call resolve_by_role and keep the
-        // split-deployment logic intact. Resolving on the flattened signal
-        // list (the previous behaviour) caused gossip-side cloud_range hits
-        // to override TPU-derived primary locations after a disambiguate
-        // pass — DRpbCBMx flipped from "Newark/165 Halsey" back to
-        // "Ashburn/AWS us-east-1". Re-enrichment is cheap because PeeringDB,
-        // RDAP and iptoasn lookups are disk-cached.
-        let validator = stored_to_validator(&candidate);
-        let mut by_role: EnrichmentByRole = pipeline.enrichers.run_per_role(&validator).await;
-        let role = if validator.tpu == Some(ip) {
-            validator_map_common::IpRole::Tpu
-        } else if validator.gossip == Some(ip) {
-            validator_map_common::IpRole::Gossip
-        } else {
-            validator_map_common::IpRole::Rpc
-        };
-        let bucket = match role {
-            validator_map_common::IpRole::Gossip => &mut by_role.gossip,
-            validator_map_common::IpRole::Tpu => &mut by_role.tpu,
-            validator_map_common::IpRole::Rpc => &mut by_role.rpc,
-        };
-        bucket.extend(new_signals);
-
-        let (location, confidence) = resolver.resolve_by_role(&by_role);
-        let new_tier = confidence.tier;
-        let resolution = Resolution {
-            validator,
-            location,
-            confidence,
-            signals: by_role.flatten(),
-            resolved_at: Utc::now(),
-        };
-
-        if let Err(e) = repo.upsert(&resolution).await {
-            tracing::warn!(pubkey = %resolution.validator.pubkey, error = %e, "upsert failed");
-            errors += 1;
-            continue;
-        }
-
-        if matches!(new_tier, ConfidenceTier::City | ConfidenceTier::Datacenter) {
-            promoted += 1;
-        } else {
-            unchanged += 1;
-        }
-
-        if throttle_secs > 0 && idx + 1 < total_candidates {
-            sleep(Duration::from_secs(throttle_secs)).await;
+        if idx + 1 < total_candidates {
+            let pace = backend.pace_secs(result.credits_used).max(throttle_secs);
+            if pace > 0 {
+                sleep(Duration::from_secs(pace)).await;
+            }
         }
     }
 
