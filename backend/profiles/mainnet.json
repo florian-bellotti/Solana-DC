@@ -1,7 +1,7 @@
 {
     "cluster": "mainnet-beta",
     "rpc_url": "https://api.mainnet-beta.solana.com",
-    "database_url": "sqlite:data/validator-map.sqlite?mode=rwc",
+    "database_url": "sqlite:data/solana-dc.sqlite?mode=rwc",
     "cache_dir": "cache",
     "scanner": {
         "scan_interval_seconds": 21600,

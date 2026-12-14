@@ -1,7 +1,7 @@
-# validator-map backend stack.
+# Solana DC backend stack.
 #
-# The frontend is deployed on Vercel and reaches this host at
-# http://72.61.93.60:8090 — set BACKEND_URL on Vercel to that value.
+# If the frontend is deployed on Vercel, set BACKEND_URL on Vercel to
+# http://<your-host>:8090 (where <your-host> is the public address of this box).
 #
 #   docker compose up -d                                # api + scanner + looping Globalping disambiguate
 #   docker compose --profile disambiguate-ripe up -d    # adds a one-shot RIPE Atlas --all run
@@ -24,19 +24,19 @@ services:
   api:
     build:
       context: ./backend
-    image: validator-map-backend:latest
-    container_name: vmap-api
-    command: ["validator-map-api"]
+    image: solana-dc-backend:latest
+    container_name: sdc-api
+    command: ["solana-dc-api"]
     # Public read-only API. Host port 8090 → container port 8080 (the API
-    # binds to 0.0.0.0:8080 inside the image). The Vercel-hosted frontend
-    # reaches it at http://72.61.93.60:8090.
+    # binds to 0.0.0.0:8080 inside the image). A Vercel-hosted frontend
+    # reaches it at http://<your-host>:8090.
     ports:
       - "0.0.0.0:8090:8080"
     volumes:
       - ./backend/data:/app/data
       - ./backend/cache:/app/cache
     environment:
-      - RUST_LOG=info,validator_map=info,sqlx=warn
+      - RUST_LOG=info,solana_dc=info,sqlx=warn
       # Per-IP rate limit — the only access control on the public surface.
       # 30 rps with a 60-burst is generous for a single Vercel server-component
       # fanout but cheap to tighten. `0.0` disables the limiter entirely.
@@ -48,14 +48,14 @@ services:
   scanner:
     build:
       context: ./backend
-    image: validator-map-backend:latest
-    container_name: vmap-scanner
-    command: ["validator-map-scanner"]
+    image: solana-dc-backend:latest
+    container_name: sdc-scanner
+    command: ["solana-dc-scanner"]
     volumes:
       - ./backend/data:/app/data
       - ./backend/cache:/app/cache
     environment:
-      - RUST_LOG=info,validator_map=info,sqlx=warn
+      - RUST_LOG=info,solana_dc=info,sqlx=warn
     restart: unless-stopped
     depends_on:
       - api
@@ -70,10 +70,10 @@ services:
   scanner-disambiguate:
     build:
       context: ./backend
-    image: validator-map-backend:latest
-    container_name: vmap-scanner-disambiguate
+    image: solana-dc-backend:latest
+    container_name: sdc-scanner-disambiguate
     command:
-      - validator-map-scanner
+      - solana-dc-scanner
       - disambiguate
       - --backend
       - globalping
@@ -86,7 +86,7 @@ services:
     env_file:
       - ./backend/.env
     environment:
-      - RUST_LOG=info,validator_map=info,sqlx=warn
+      - RUST_LOG=info,solana_dc=info,sqlx=warn
     restart: unless-stopped
 
   # ---- One-shot RIPE Atlas disambiguate ----------------------------------------
@@ -100,11 +100,11 @@ services:
   scanner-disambiguate-ripe:
     build:
       context: ./backend
-    image: validator-map-backend:latest
-    container_name: vmap-scanner-disambiguate-ripe
+    image: solana-dc-backend:latest
+    container_name: sdc-scanner-disambiguate-ripe
     profiles: ["disambiguate-ripe"]
     command:
-      - validator-map-scanner
+      - solana-dc-scanner
       - disambiguate
       - --backend
       - ripe-atlas
@@ -117,5 +117,5 @@ services:
     env_file:
       - ./backend/.env
     environment:
-      - RUST_LOG=info,validator_map=info,sqlx=warn
+      - RUST_LOG=info,solana_dc=info,sqlx=warn
     restart: on-failure:50

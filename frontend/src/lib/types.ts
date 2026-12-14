@@ -1,4 +1,4 @@
-// Mirrors validator-map-storage::StoredValidator (kept intentionally narrow —
+// Mirrors solana-dc-storage::StoredValidator (kept intentionally narrow —
 // we ignore the `signals` audit trail in the UI for now).
 
 export type ConfidenceTier = "datacenter" | "city" | "country" | "unknown";

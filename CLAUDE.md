@@ -1,11 +1,11 @@
-# validator-map
+# Solana DC
 
 Locate Solana mainnet validators at datacenter granularity so HFT traders can pick co-location facilities that minimise latency to top-stake validators.
 
 ## Repository layout
 
 ```
-validator-map/
+solana-dc/
 ├── backend/             # Rust workspace — scanner + private HTTP API
 ├── frontend/            # Next.js UI consuming the API
 ├── docker-compose.yml   # backend stack only: api, scanner, scanner-disambiguate{,-ripe} (profile-gated). Frontend deploys on Vercel separately.
@@ -19,7 +19,7 @@ Each subproject has its own `CLAUDE.md` with detailed conventions:
 
 ## Working in this repo
 
-- **Backend (local):** `cd backend && cargo build --all && cargo test --all`. Run the API: `cargo run --bin validator-map-api`. Run the scanner once: `cargo run --bin validator-map-scanner -- --once`.
+- **Backend (local):** `cd backend && cargo build --all && cargo test --all`. Run the API: `cargo run --bin solana-dc-api`. Run the scanner once: `cargo run --bin solana-dc-scanner -- --once`.
 - **Frontend (local):** `cd frontend && pnpm install && pnpm dev` (port 3000, proxies to backend on `127.0.0.1:8080`).
 - **Backend stack (Docker):** `docker compose up -d` from the repo root brings up the API on host port `8090` plus the scheduled scanner. The frontend runs on Vercel and reaches the API via `BACKEND_URL`; for local UI dev use `pnpm dev` in `frontend/`. See `DEPLOY.md`.
 - The two halves are decoupled: backend produces JSON; frontend consumes it via a private Next.js boundary. No shared build system.
