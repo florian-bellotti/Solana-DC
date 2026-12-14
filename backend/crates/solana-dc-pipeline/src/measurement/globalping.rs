@@ -10,8 +10,8 @@ use std::time::Duration;
 
 use reqwest::header::{HeaderMap, HeaderValue, AUTHORIZATION};
 use serde::Deserialize;
-use tokio::time::sleep;
 use solana_dc_common::{Error, Result};
+use tokio::time::sleep;
 
 use super::probes::{haversine_km, NearbyProbe};
 use crate::{http, GlobalpingConfig};

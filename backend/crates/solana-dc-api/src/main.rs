@@ -10,11 +10,11 @@ use axum::routing::get;
 use axum::{middleware, Json, Router};
 use clap::Parser;
 use serde::{Deserialize, Serialize};
-use tower_http::trace::TraceLayer;
-use tracing_subscriber::EnvFilter;
 use solana_dc_common::{ConfidenceTier, ScanRun};
 use solana_dc_pipeline::{ApiConfig, Configuration};
 use solana_dc_storage::{Database, ProviderStake, ScanRunRepo, StoredValidator, ValidatorListQuery, ValidatorRepo};
+use tower_http::trace::TraceLayer;
+use tracing_subscriber::EnvFilter;
 
 mod rate_limit;
 
@@ -223,9 +223,9 @@ mod tests {
     use axum::http::{Request, StatusCode};
     use chrono::Utc;
     use serde_json::Value;
-    use tower::ServiceExt;
     use solana_dc_common::{Asn, Confidence, ConfidenceTier, Location, Resolution, Signal, Validator};
     use solana_dc_storage::ValidatorRepo;
+    use tower::ServiceExt;
 
     use super::*;
 

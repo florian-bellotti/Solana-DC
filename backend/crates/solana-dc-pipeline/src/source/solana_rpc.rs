@@ -48,7 +48,10 @@ impl SolanaRpcSource {
                     stake_lamports: stake,
                     delinquent,
                     gossip: n.gossip.as_deref().and_then(parse_host_only),
-                    tpu: n.tpu.as_deref().and_then(parse_host_only),
+                    // Mainnet retired the UDP TPU port: `tpu` is null on every
+                    // node since the QUIC migration, `tpuQuic` is the live
+                    // ingress. Keep `tpu` as first choice in case it comes back.
+                    tpu: n.tpu.as_deref().or(n.tpu_quic.as_deref()).and_then(parse_host_only),
                     rpc: n.rpc.as_deref().and_then(parse_host_only),
                     version: n.version,
                 })
@@ -119,6 +122,8 @@ struct ClusterNode {
     pubkey: String,
     gossip: Option<String>,
     tpu: Option<String>,
+    #[serde(rename = "tpuQuic")]
+    tpu_quic: Option<String>,
     rpc: Option<String>,
     version: Option<String>,
 }

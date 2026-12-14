@@ -1,8 +1,8 @@
 use std::str::FromStr;
 
 use chrono::{DateTime, Utc};
-use sqlx::Row;
 use solana_dc_common::{Error, Result, ScanRun, ScanStatus};
+use sqlx::Row;
 
 use crate::Database;
 

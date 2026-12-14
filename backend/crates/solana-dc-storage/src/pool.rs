@@ -1,9 +1,9 @@
 use std::path::Path;
 use std::str::FromStr;
 
+use solana_dc_common::{Error, Result};
 use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
 use sqlx::SqlitePool;
-use solana_dc_common::{Error, Result};
 
 #[derive(Clone)]
 pub struct Database {

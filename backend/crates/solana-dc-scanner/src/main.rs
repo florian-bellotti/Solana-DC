@@ -8,8 +8,6 @@ use std::time::Duration;
 use chrono::Utc;
 use clap::{Parser, Subcommand, ValueEnum};
 use futures::stream::{self, StreamExt};
-use tokio::time::sleep;
-use tracing_subscriber::EnvFilter;
 use solana_dc_common::{ConfidenceTier, Resolution, Result, ScanStatus, Validator};
 use solana_dc_pipeline::enrichment::{refresh_cache, EnrichmentByRole};
 use solana_dc_pipeline::measurement::{
@@ -19,6 +17,8 @@ use solana_dc_pipeline::measurement::{
 use solana_dc_pipeline::resolver::Resolver;
 use solana_dc_pipeline::{Configuration, Pipeline};
 use solana_dc_storage::{Database, ScanRunRepo, StoredValidator, ValidatorListQuery, ValidatorRepo};
+use tokio::time::sleep;
+use tracing_subscriber::EnvFilter;
 
 #[derive(Parser, Debug)]
 #[command(name = "solana-dc-scanner", about = "Resolve and persist Solana validator locations on a schedule")]
@@ -355,12 +355,12 @@ async fn run_one_scan(pipeline: &Arc<Pipeline>, database: &Database) -> Result<(
                 validator.name = names.get(&validator.pubkey).cloned();
 
                 // Preserve active-ping signals from the prior record when
-                // the TPU IP is unchanged. Without this every regular scan
-                // would silently overwrite the manually-collected
+                // the measured IP is unchanged. Without this every regular
+                // scan would silently overwrite the
                 // `Signal::ActivePingLatency` entries that disambiguate
                 // earned at the cost of Globalping / RIPE Atlas credits.
                 let prior_pings = match repo.by_pubkey(&validator.pubkey).await {
-                    Ok(Some(existing)) if tpu_ip_matches(&existing, &validator) => existing
+                    Ok(Some(existing)) if measured_ip_matches(&existing, &validator) => existing
                         .signals
                         .into_iter()
                         .filter(|s| matches!(s, solana_dc_common::Signal::ActivePingLatency { .. }))
@@ -875,14 +875,17 @@ fn prior_location(v: &StoredValidator) -> Option<PriorLocation> {
     Some(PriorLocation { lat, lon, radius_km })
 }
 
-/// Active-ping signals are tied to a specific IP — by convention the TPU IP
-/// (`backend/CLAUDE.md` § Phase 2). Preserving them across a regular scan is
-/// only safe when the TPU endpoint hasn't moved; otherwise the RTT readings
-/// describe the wrong host. If neither side has a TPU IP we conservatively
-/// say it does not match — there is nothing meaningful to preserve.
-fn tpu_ip_matches(existing: &StoredValidator, current: &Validator) -> bool {
-    match (existing.tpu_ip.as_deref(), current.tpu) {
-        (Some(prior), Some(now)) => prior == now.to_string(),
+/// Active-ping signals describe the IP that `pick_ip` selected when the
+/// measurement ran (TPU, falling back to gossip then RPC). Preserving them
+/// across a regular scan is only safe when that same selection still lands on
+/// the same address; otherwise the RTT readings describe the wrong host.
+/// Comparing only the TPU IP is not enough: mainnet reported `tpu: null` for
+/// every node after the QUIC migration, which made the old TPU-only check
+/// permanently false — every 6 h scan silently erased all active pings.
+fn measured_ip_matches(existing: &StoredValidator, current: &Validator) -> bool {
+    let now = current.tpu.or(current.gossip).or(current.rpc);
+    match (pick_ip(existing), now) {
+        (Some(prior), Some(now)) => prior == now,
         _ => false,
     }
 }
@@ -1083,14 +1086,14 @@ mod tests {
         }
     }
 
-    mod tpu_ip_matches {
+    mod measured_ip_matches {
         use super::*;
 
         #[test]
         fn should_return_true_when_stored_tpu_matches_current() {
             let stored_v = stored("p", None, Some("1.2.3.4"), None, vec![], ConfidenceTier::City, None);
             let current = stored_to_validator(&stored_v);
-            assert!(tpu_ip_matches(&stored_v, &current));
+            assert!(measured_ip_matches(&stored_v, &current));
         }
 
         #[test]
@@ -1098,14 +1101,40 @@ mod tests {
             let stored_v = stored("p", None, Some("1.2.3.4"), None, vec![], ConfidenceTier::City, None);
             let mut current = stored_to_validator(&stored_v);
             current.tpu = Some("9.9.9.9".parse().unwrap());
-            assert!(!tpu_ip_matches(&stored_v, &current));
+            assert!(!measured_ip_matches(&stored_v, &current));
         }
 
         #[test]
-        fn should_return_false_when_either_side_missing_tpu() {
+        fn should_fall_back_to_gossip_when_tpu_missing_on_both_sides() {
+            // QUIC-era regression: mainnet reports `tpu: null` for every node,
+            // so a TPU-only comparison erased all active pings each scan. The
+            // measurement targeted the gossip IP (pick_ip fallback) — an
+            // unchanged gossip IP must preserve.
             let stored_v = stored("p", Some("1.1.1.1"), None, None, vec![], ConfidenceTier::Unknown, None);
             let current = stored_to_validator(&stored_v);
-            assert!(!tpu_ip_matches(&stored_v, &current));
+            assert!(measured_ip_matches(&stored_v, &current));
+        }
+
+        #[test]
+        fn should_return_false_when_fallback_ip_changed_or_absent() {
+            let stored_v = stored("p", Some("1.1.1.1"), None, None, vec![], ConfidenceTier::Unknown, None);
+            let mut current = stored_to_validator(&stored_v);
+            current.gossip = Some("9.9.9.9".parse().unwrap());
+            assert!(!measured_ip_matches(&stored_v, &current));
+
+            let empty = stored("p", None, None, None, vec![], ConfidenceTier::Unknown, None);
+            assert!(!measured_ip_matches(&empty, &stored_to_validator(&empty)));
+        }
+
+        #[test]
+        fn should_return_false_when_tpu_appears_on_a_different_ip() {
+            // The old measurement targeted gossip (no TPU then); if the node
+            // now advertises a TPU elsewhere, pick_ip targets that new IP and
+            // the old RTTs describe the wrong host.
+            let stored_v = stored("p", Some("1.1.1.1"), None, None, vec![], ConfidenceTier::Unknown, None);
+            let mut current = stored_to_validator(&stored_v);
+            current.tpu = Some("9.9.9.9".parse().unwrap());
+            assert!(!measured_ip_matches(&stored_v, &current));
         }
     }
 
@@ -1262,7 +1291,7 @@ mod tests {
             // Re-scan: load prior row, extract active pings, then upsert a
             // fresh resolution with those preserved alongside fresh signals.
             let prior = repo.by_pubkey("PINGED").await.unwrap().unwrap();
-            assert!(tpu_ip_matches(&prior, &stored_to_validator(&prior)));
+            assert!(measured_ip_matches(&prior, &stored_to_validator(&prior)));
             let preserved: Vec<_> = prior.signals.into_iter().filter(|s| matches!(s, Signal::ActivePingLatency { .. })).collect();
             assert_eq!(preserved.len(), 1);
 

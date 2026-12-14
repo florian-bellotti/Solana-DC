@@ -62,7 +62,7 @@ MaxMind's GeoLite2 city DB sometimes returns precise lat/lon for an IP block but
 
 ### Active-ping preservation across passive scans
 
-`Pipeline::resolve_with_preserved` accepts the previous record's signals and re-injects any `Signal::ActivePingLatency` into the TPU bucket before resolving. The scan loop fetches the previous record by pubkey, keeps the active-ping signals when the TPU IP is unchanged, and feeds them in. Without this, every regular scan would silently erase the active-ping audit trail collected by `disambiguate` runs and revert any city-tier promotion driven by a sub-3 ms ping result.
+`Pipeline::resolve_with_preserved` accepts the previous record's signals and re-injects any `Signal::ActivePingLatency` into the TPU bucket before resolving. The scan loop fetches the previous record by pubkey, keeps the active-ping signals when the measured IP (TPU, falling back to gossip then RPC — mainnet reports `tpu: null` since the QUIC migration, so `tpuQuic` feeds the TPU slot) is unchanged, and feeds them in. Without this, every regular scan would silently erase the active-ping audit trail collected by `disambiguate` runs and revert any city-tier promotion driven by a sub-3 ms ping result.
 
 ## Crate layout
 
@@ -192,7 +192,7 @@ cargo run --bin solana-dc-scanner -- disambiguate --backend globalping --verify-
 cargo run --bin solana-dc-scanner -- disambiguate --backend globalping --pubkey <pubkey>
 ```
 
-Scan loop: fetch staked validators → enrich each IP (rDNS, cloud-ranges, iptoasn, GeoIP, RDAP in parallel; PeeringDB in a second wave fed by the surfaced ASNs) → resolve, preserving prior `ActivePingLatency` signals when the TPU IP is unchanged → upsert. Failures during enrichment of a single validator are logged and counted; they don't abort the scan. Completion records a `scan_runs` row.
+Scan loop: fetch staked validators → enrich each IP (rDNS, cloud-ranges, iptoasn, GeoIP, RDAP in parallel; PeeringDB in a second wave fed by the surfaced ASNs) → resolve, preserving prior `ActivePingLatency` signals when the measured IP is unchanged → upsert. Failures during enrichment of a single validator are logged and counted; they don't abort the scan. Completion records a `scan_runs` row.
 
 `disambiguate` is **not** triggered by the regular scan loop. For each candidate the scanner:
 
